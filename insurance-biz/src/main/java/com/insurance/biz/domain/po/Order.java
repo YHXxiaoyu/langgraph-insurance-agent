@@ -35,6 +35,19 @@ public class Order {
     /** 订单号，给用户看的；数据库有唯一索引 */
     private String orderNumber;
 
+    /**
+     * 支付确认号：支付回调里的支付单号。
+     * 数据库有唯一索引，同一张支付单不能确认两次；之前一直空着，现在用它做支付对账。
+     */
+    private String confirmationId;
+
+    /**
+     * 被保人信息快照（姓名、证件号、手机号、关系）。
+     * 出单时复制到保单，之后订单再改也不影响已出的保单。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Map<String, Object> insuredProfile;
+
     /** 订单项数组，存 JSON */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<OrderItem> items;

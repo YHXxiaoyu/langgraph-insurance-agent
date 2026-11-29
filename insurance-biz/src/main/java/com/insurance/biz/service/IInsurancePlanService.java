@@ -21,5 +21,6 @@ public interface IInsurancePlanService extends IService<InsurancePlan> {
     PlanVO getMine(String planId);
 
     /** 把方案里的某个产品标记为已投保，同时发保单；重复调用幂等 */
-    MarkInsuredVO markItemInsured(String planId, String itemId);
+    MarkInsuredVO markItemInsured(String planId, String itemId,
+                                  java.util.Map<String, Object> insuredProfile);
 }

@@ -1,9 +1,9 @@
 package com.insurance.biz.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.insurance.biz.common.domain.PageVO;
 import com.insurance.biz.domain.dto.ProductCandidateQueryDTO;
 import com.insurance.biz.domain.po.Product;
-import com.insurance.biz.domain.vo.ProductPageVO;
 import com.insurance.biz.domain.vo.ProductVO;
 
 import java.util.List;
@@ -15,7 +15,7 @@ public interface IProductService extends IService<Product> {
     List<ProductVO> listOnSale();
 
     /** 在售产品分页列表；category 为空表示全部险种 */
-    ProductPageVO pageOnSale(String category, long page, long pageSize);
+    PageVO<ProductVO> pageOnSale(String category, long page, long pageSize);
 
     /** 每个险种各取前 N 个候选产品 */
     List<ProductVO> listCandidates(ProductCandidateQueryDTO query);

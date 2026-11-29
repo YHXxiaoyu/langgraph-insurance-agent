@@ -1,5 +1,6 @@
 package com.insurance.biz.controller;
 
+import com.insurance.biz.common.domain.PageVO;
 import com.insurance.biz.common.domain.R;
 import com.insurance.biz.config.OpenApiConfig;
 import com.insurance.biz.domain.dto.CreateClaimDTO;
@@ -17,10 +18,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @Tag(name = "理赔", description = "基于本人已生效保单提交理赔申请；审核由保险公司完成，本系统只负责受理与查询")
 @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
@@ -39,10 +39,14 @@ public class ClaimController {
         return R.ok(claimService.create(dto));
     }
 
-    @Operation(summary = "我的理赔记录", description = "按提交时间倒序，最多 20 条")
+    @Operation(summary = "我的理赔记录", description = "按提交时间倒序，分页；默认每页 10 条，最大 50")
     @GetMapping
-    public R<List<ClaimVO>> list() {
-        return R.ok(claimService.listMine());
+    public R<PageVO<ClaimVO>> list(
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "每页条数")
+            @RequestParam(defaultValue = "10") int pageSize) {
+        return R.ok(claimService.listMine(page, pageSize));
     }
 
     @Operation(summary = "理赔详情", description = "别人的理赔返回 404")

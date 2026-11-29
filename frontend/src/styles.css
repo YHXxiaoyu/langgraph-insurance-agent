@@ -498,6 +498,201 @@ a {
   opacity: 0.65;
 }
 
+/* 理赔材料：抽屉里的提示、列表和操作 */
+.material-hint {
+  color: #859194;
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0 0 14px;
+}
+
+.material-list {
+  margin-top: 12px;
+}
+
+.material-item {
+  align-items: center;
+  border-bottom: 1px solid #eef2f2;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 10px 0;
+}
+
+.material-item__name {
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.material-item__meta {
+  color: #9aa6a8;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.material-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+/* 站内信：未读底色 + 已读灰字，点一条即已读 */
+.notification-list {
+  margin-top: 8px;
+}
+
+.notification-item {
+  border-bottom: 1px solid #eef2f2;
+  cursor: pointer;
+  padding: 12px 6px;
+}
+
+.notification-item.is-unread {
+  background: #f3fbf9;
+}
+
+.notification-item__head {
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.notification-item__head span {
+  color: #9aa6a8;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.notification-item p {
+  color: #526165;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 6px 0 0;
+}
+
+.notification-pagination {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.notification-note {
+  color: #859194;
+  font-size: 13px;
+}
+
+/* 页脚的运营入口：不抢客户视线，但找得到 */
+.site-footer__admin {
+  color: #087f73;
+  margin-left: 12px;
+}
+
+/* 运营登录：和客户登录在视觉上明确分开 */
+.admin-login-page {
+  align-items: center;
+  background: #0f3b38;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.admin-login-card {
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
+  max-width: 380px;
+  padding: 32px;
+  width: 100%;
+}
+
+.admin-login-brand {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.admin-login-brand strong {
+  display: block;
+  font-size: 16px;
+}
+
+.admin-login-brand small {
+  color: #7c898c;
+  font-size: 12px;
+}
+
+.admin-login-back {
+  display: block;
+  margin: 14px auto 0;
+}
+
+/* 审核台：工具条、次要说明、区块标题 */
+.admin-toolbar {
+  margin-bottom: 12px;
+}
+
+.admin-sub {
+  color: #859194;
+  font-size: 12px;
+}
+
+.admin-section-title {
+  font-size: 15px;
+  margin: 22px 0 12px;
+}
+
+/* 确认页的被保人信息块：和试算表单同一套网格，不另写控件样式 */
+.insured-block {
+  margin: 18px 0;
+}
+
+.insured-block h3 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+
+/* 服务保障弹窗：三段流程说明，保持和产品详情相近的行距 */
+.service-modal section {
+  margin-bottom: 18px;
+}
+
+.service-modal h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+
+.service-modal ol,
+.service-modal ul {
+  color: #526165;
+  line-height: 1.8;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.service-modal__note {
+  color: #859194;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+/* 登录 / 注册切换：做成文字按钮，别和主提交按钮抢注意力 */
+.auth-switch {
+  background: none;
+  border: 0;
+  color: #087f73;
+  cursor: pointer;
+  font-size: 13px;
+  margin-top: 14px;
+  padding: 0;
+  width: 100%;
+}
+
+.auth-switch:hover {
+  text-decoration: underline;
+}
+
 .product-detail p {
   color: #526165;
   line-height: 1.75;

@@ -1,6 +1,7 @@
 package com.insurance.biz.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.insurance.biz.common.exception.ForbiddenException;
 import com.insurance.biz.domain.dto.LoginFormDTO;
 import com.insurance.biz.domain.dto.RegisterFormDTO;
 import com.insurance.biz.domain.po.User;
@@ -40,6 +41,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         user.setDisplayName(StringUtils.hasText(dto.displayName())
                 ? dto.displayName() : dto.username());
         user.setStatus(UserStatus.ACTIVE);
+        // 注册一律是普通用户；运营账号只能由运维在库里/后台提升
+        user.setRole("customer");
         save(user);
 
         log.info("新用户注册: id={}, username={}", user.getId(), user.getUsername());
@@ -50,17 +53,41 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     public UserLoginVO login(LoginFormDTO dto) {
         // 交给 Spring Security：查库 → 比对 BCrypt → 校验 isEnabled()
         // 用户名或密码错会抛 BadCredentialsException，由 CommonExceptionAdvice 转成 401
+        User user = authenticate(dto);
+        // 运营账号不走客户入口：两套身份分开，避免运营以个人身份进入客户体系
+        if (isOperator(user)) {
+            throw new ForbiddenException("运营账号请使用运营登录入口");
+        }
+        return toLoginVO(user);
+    }
+
+    @Override
+    public UserLoginVO loginAdmin(LoginFormDTO dto) {
+        User user = authenticate(dto);
+        if (!isOperator(user)) {
+            throw new ForbiddenException("该账号不是运营账号");
+        }
+        log.info("运营登录: id={}, username={}", user.getId(), user.getUsername());
+        return toLoginVO(user);
+    }
+
+    /** 账号密码校验统一走 Spring Security 的 AuthenticationManager */
+    private User authenticate(LoginFormDTO dto) {
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(dto.username(), dto.password()));
-
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
-        return toLoginVO(loginUser.getUser());
+        return loginUser.getUser();
+    }
+
+    private boolean isOperator(User user) {
+        return "operator".equals(user.getRole());
     }
 
     private UserLoginVO toLoginVO(User user) {
         return new UserLoginVO(
                 jwtTool.createToken(user.getId(), user.getUsername()),
                 user.getId(),
-                user.getUsername());
+                user.getUsername(),
+                user.getRole());
     }
 }

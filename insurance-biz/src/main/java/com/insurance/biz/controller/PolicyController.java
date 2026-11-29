@@ -1,5 +1,6 @@
 package com.insurance.biz.controller;
 
+import com.insurance.biz.common.domain.PageVO;
 import com.insurance.biz.common.domain.R;
 import com.insurance.biz.config.OpenApiConfig;
 import com.insurance.biz.domain.vo.ClaimMaterialsVO;
@@ -14,9 +15,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @Tag(name = "保单", description = "支付成功后自动出单；只能查自己名下的保单")
 @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
@@ -28,10 +28,15 @@ public class PolicyController {
     private final IPolicyService policyService;
     private final IClaimService claimService;
 
-    @Operation(summary = "我的保单列表", description = "按生效时间倒序，最多 50 条；查询前会顺手把已到期的标成 expired")
+    @Operation(summary = "我的保单列表",
+            description = "按生效时间倒序，分页；查询前会顺手把已到期的标成 expired")
     @GetMapping
-    public R<List<PolicyVO>> list() {
-        return R.ok(policyService.listMine());
+    public R<PageVO<PolicyVO>> list(
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "每页条数")
+            @RequestParam(defaultValue = "10") int pageSize) {
+        return R.ok(policyService.listMine(page, pageSize));
     }
 
     @Operation(summary = "保单详情", description = "别人的保单返回 404，与「不存在」表现一致")

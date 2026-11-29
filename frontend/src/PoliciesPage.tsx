@@ -1,8 +1,9 @@
 import { ArrowLeftOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Alert, Button, Empty, Skeleton } from 'antd';
+import { Alert, Button, Empty, Pagination, Skeleton } from 'antd';
 import { useEffect, useState } from 'react';
 
 import { ApiError, errorText, listPolicies } from './api';
+import { NotificationBell } from './NotificationBell';
 import { PolicyCard } from './insuranceCards';
 import type { AuthSession, Policy } from './types';
 
@@ -31,15 +32,26 @@ export function PoliciesPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  /** 保单卡片是 3 列网格，9 条正好铺满 3 行 */
+  const PAGE_SIZE = 9;
 
   useEffect(() => {
     // alive 用来防"请求还没回来页面已经切走"导致的 setState 警告
     let alive = true;
     setLoading(true);
     setError(null);
-    listPolicies()
+    listPolicies(page, PAGE_SIZE)
       .then((result) => {
-        if (alive) setPolicies(result);
+        if (!alive) return;
+        setPolicies(result.items);
+        setTotal(result.total);
+        // 删数据或切页后当前页可能超出范围，退回第 1 页
+        if (result.pages > 0 && page > result.pages) {
+          setPage(1);
+        }
       })
       .catch((reason) => {
         if (!alive) return;
@@ -56,7 +68,7 @@ export function PoliciesPage({
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, page]);
 
   return (
     <div className="application-page">
@@ -66,6 +78,7 @@ export function PoliciesPage({
           <span><strong>安心保</strong><small>我的保单</small></span>
         </div>
         <div>
+          <NotificationBell />
           <span>{session.user.displayName || session.user.username}</span>
           <Button onClick={onOpenOrders}>我的订单</Button>
           <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回商城</Button>
@@ -75,7 +88,7 @@ export function PoliciesPage({
       <main className="application-shell">
         <section className="application-header">
           <span>保单管理</span>
-          <h1>{loading ? '正在加载你的保单' : `共 ${policies.length} 张保单`}</h1>
+          <h1>{loading ? '正在加载你的保单' : `共 ${total} 张保单`}</h1>
           <p>投保支付成功后自动出单，保单号、保障期间以这里显示的为准。</p>
         </section>
 
@@ -91,8 +104,8 @@ export function PoliciesPage({
 
         {loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
 
-        {!loading && !error && policies.length === 0 ? (
-          <Empty description="还没有保单。先去智能顾问那里确认一份方案，支付后保单会出现在这里。" />
+        {!loading && !error && total === 0 ? (
+          <Empty description="还没有保单。可以在商城直接投保，或让智能顾问帮你选一份方案。" />
         ) : null}
 
         <div className="policy-card-grid">
@@ -104,6 +117,17 @@ export function PoliciesPage({
             />
           ))}
         </div>
+
+        {total > PAGE_SIZE ? (
+          <Pagination
+            className="products-pagination"
+            current={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        ) : null}
       </main>
     </div>
   );

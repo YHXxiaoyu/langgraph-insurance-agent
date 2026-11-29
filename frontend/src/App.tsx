@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { AdminLoginPage } from './AdminLoginPage';
+import { AdminPage } from './AdminPage';
 import { AdvisorPage } from './AdvisorPage';
 import { ApplicationPage } from './ApplicationPage';
 import { ClaimsPage } from './ClaimsPage';
@@ -47,6 +49,7 @@ export default function App() {
       || path === '/policies'
       || path === '/orders'
       || path === '/claims'
+      || path === '/admin'
     ) {
       navigate('/');
     }
@@ -55,7 +58,39 @@ export default function App() {
   function sessionExpired() {
     clearSession();
     setSession(null);
-    navigate('/');
+    // 运营页面过期送回运营登录，不要落回客户首页
+    navigate(path.startsWith('/admin') ? '/admin/login' : '/');
+  }
+
+  function adminLogout() {
+    clearSession();
+    setSession(null);
+    navigate('/admin/login');
+  }
+
+  // 运营登录：和客户登录分开，成功后直接进审核台
+  if (path === '/admin/login') {
+    return (
+      <AdminLoginPage
+        onSuccess={(nextSession) => {
+          saveSession(nextSession);
+          setSession(nextSession);
+          navigate('/admin');
+        }}
+        onBack={() => navigate('/')}
+      />
+    );
+  }
+
+  // 运营从首页进来时直接落到审核台：运营不属于客户体系，不展示商城
+  if (path === '/' && session?.user.role === 'operator') {
+    return (
+      <AdminPage
+        session={session}
+        onLogout={adminLogout}
+        onSessionExpired={sessionExpired}
+      />
+    );
   }
 
   if (path === '/advisor' && session) {
@@ -77,6 +112,7 @@ export default function App() {
       <ApplicationPage
         session={session}
         onBack={() => navigate('/advisor')}
+        onBackHome={() => navigate('/')}
         onSessionExpired={sessionExpired}
         onOpenPolicies={() => navigate('/policies')}
       />
@@ -117,6 +153,17 @@ export default function App() {
     );
   }
 
+  // 审核台只给运营角色用；普通用户即使手工输入 /admin，后端也会 403
+  if (path === '/admin' && session && session.user.role === 'operator') {
+    return (
+      <AdminPage
+        session={session}
+        onLogout={adminLogout}
+        onSessionExpired={sessionExpired}
+      />
+    );
+  }
+
   return (
     <HomePage
       session={session}
@@ -126,11 +173,14 @@ export default function App() {
         || path === '/policies'
         || path === '/orders'
         || path === '/claims'
+        || path === '/admin'
       }
       onAuthenticated={authenticated}
       onLogout={logout}
       onConsult={() => navigate('/advisor')}
       onConsultProduct={(prompt) => navigate(`/advisor?ask=${encodeURIComponent(prompt)}`)}
+      // 产品详情点「立即投保」：不经过顾问，直接进投保页，只带 product_id
+      onApplyProduct={(productId) => navigate(`/apply?product_id=${encodeURIComponent(productId)}`)}
       onOpenPolicies={() => navigate('/policies')}
       onOpenOrders={() => navigate('/orders')}
       onOpenClaims={() => navigate('/claims')}

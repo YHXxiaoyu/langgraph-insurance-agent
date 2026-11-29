@@ -69,6 +69,12 @@ export function PolicyCard({
           <dt>承保公司</dt>
           <dd>{policy.insurer || '—'}</dd>
         </div>
+        {policy.insured_profile?.name ? (
+          <div>
+            <dt>被保人</dt>
+            <dd>{policy.insured_profile.name}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>保障期间</dt>
           <dd>{periodText(policy)}</dd>
@@ -167,6 +173,15 @@ export function periodText(policy: Policy): string {
   const end = dateText(policy.expires_at);
   if (start === '—' && end === '—') return '—';
   return `${start} 至 ${end}`;
+}
+
+/** 文件大小展示：小于 1KB 用 B，小于 1MB 用 KB，其余用 MB */
+export function fileSize(value: unknown): string {
+  const size = Number(value);
+  if (!Number.isFinite(size) || size < 0) return '—';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export function moneyOf(value: unknown): string {

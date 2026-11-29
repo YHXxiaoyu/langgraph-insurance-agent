@@ -1,7 +1,10 @@
 package com.insurance.biz.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.insurance.biz.common.domain.PageVO;
+import com.insurance.biz.common.domain.Paging;
 import com.insurance.biz.common.exception.NotFoundException;
 import com.insurance.biz.domain.po.InsurancePlanItem;
 import com.insurance.biz.domain.po.Policy;
@@ -35,9 +38,6 @@ public class PolicyServiceImpl extends ServiceImpl<PolicyMapper, Policy>
     private static final String STATUS_ACTIVE = "active";
     private static final String STATUS_EXPIRED = "expired";
 
-    /** 列表最多返回多少条：保单是逐年累积的，50 条够看，也不至于一次拉回几千条 */
-    private static final int LIST_LIMIT = 50;
-
     /** 保单号里的日期段 */
     private static final DateTimeFormatter NUMBER_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -45,21 +45,45 @@ public class PolicyServiceImpl extends ServiceImpl<PolicyMapper, Policy>
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public PolicyVO issueForPlanItem(Long userId, InsurancePlanItem item) {
-        // 1.主键由方案项 id 算出来，所以"这张保单在不在"直接用 getById 判断
-        String policyId = policyIdOf(item.getId());
+    public PolicyVO issueForPlanItem(Long userId, InsurancePlanItem item,
+                                     Map<String, Object> insuredProfile) {
+        // 方案项 id 直接作为来源键。历史保单的主键就是这样算出来的，
+        // 所以这里不能加前缀，否则老保单会"查不到"，变成重复发单
+        return issue(userId, item.getProductId(), item.getId(), insuredProfile);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PolicyVO issueForOrder(Long userId, String orderId, Long productId,
+                                  Map<String, Object> insuredProfile) {
+        // 直接投保没有方案项，用"订单 id + 产品 id"作为来源键：
+        // 同一订单重复支付、并发支付都只会得到同一张保单
+        return issue(userId, productId, "order:" + orderId + ":" + productId, insuredProfile);
+    }
+
+    /**
+     * 发保单的唯一入口。
+     * <p>
+     * sourceKey 决定主键：同一个 sourceKey 永远算出同一个 policyId。
+     * 所以"先查再插"只是快路径，真正兜底的是主键唯一索引 ——
+     * 两个请求同时通过检查时，只有一个能插进去。
+     */
+    private PolicyVO issue(Long userId, Long productId, String sourceKey,
+                           Map<String, Object> insuredProfile) {
+        String policyId = policyIdOf(sourceKey);
         Policy existing = getById(policyId);
         if (existing != null) {
             // 已经发过：重复支付、网络重试、用户连点都会走这里
             return toVO(existing);
         }
 
-        // 2.新发一张
         LocalDateTime effectiveAt = LocalDateTime.now().withNano(0);
         Policy policy = new Policy();
         policy.setId(policyId);
         policy.setUserId(userId);
-        policy.setProductId(item.getProductId());
+        policy.setProductId(productId);
+        // 被保人信息在出单时定格：之后订单或账号资料再改，也不影响这张保单
+        policy.setInsuredProfile(insuredProfile);
         policy.setPolicyNumber(policyNumber(policyId, effectiveAt));
         policy.setStatus(STATUS_ACTIVE);
         policy.setEffectiveAt(effectiveAt);
@@ -70,17 +94,16 @@ public class PolicyServiceImpl extends ServiceImpl<PolicyMapper, Policy>
         try {
             save(policy);
         } catch (DuplicateKeyException e) {
-            // 3.并发场景：两个请求同时通过第 1 步检查，另一个先插入成功。
-            //   主键唯一索引会拦住这一次，把已有记录读出来返回即可
+            // 并发：另一个请求先插进去了，把已有记录读出来返回即可
             return toVO(getById(policyId));
         }
 
-        // 4.created_at / updated_at 是数据库默认值，回查一次才拿得到
+        // created_at / updated_at 是数据库默认值，回查一次才拿得到
         return toVO(getById(policyId));
     }
 
     @Override
-    public List<PolicyVO> listMine() {
+    public PageVO<PolicyVO> listMine(int page, int pageSize) {
         Long userId = UserContext.getUserId();
 
         // 1.懒更新到期状态：已经过了失效时间但还标着 active 的，顺手改成 expired。
@@ -93,14 +116,13 @@ public class PolicyServiceImpl extends ServiceImpl<PolicyMapper, Policy>
                 .set(Policy::getStatus, STATUS_EXPIRED)
                 .update();
 
-        // 2.按生效时间倒序：最近买的排在最前面
-        List<Policy> policies = lambdaQuery()
+        // 2.按生效时间倒序分页：最近买的排在最前面
+        Page<Policy> result = lambdaQuery()
                 .eq(Policy::getUserId, userId)
                 .orderByDesc(Policy::getEffectiveAt)
-                .last("LIMIT " + LIST_LIMIT)
-                .list();
+                .page(new Page<>(Paging.page(page), Paging.size(pageSize)));
 
-        return toVOs(policies);
+        return PageVO.of(result, toVOs(result.getRecords()));
     }
 
     @Override
@@ -118,14 +140,14 @@ public class PolicyServiceImpl extends ServiceImpl<PolicyMapper, Policy>
     }
 
     /**
-     * 由方案项 id 派生保单主键。
+     * 由来源键派生保单主键。
      * <p>
-     * 用的是 name-based UUID（同一个输入永远得到同一个 UUID），
-     * 而不是 randomUUID —— 幂等就靠这一点。加 "policy:" 前缀是为了
-     * 和直接用 itemId 生成的主键区分开，避免将来撞上。
+     * 用的是 name-based UUID（同一个输入永远得到同一个 UUID），而不是 randomUUID ——
+     * 幂等就靠这一点。加 "policy:" 前缀是为了和直接用业务 id 生成的主键区分开，
+     * 避免将来撞上。
      */
-    private String policyIdOf(String itemId) {
-        return UUID.nameUUIDFromBytes(("policy:" + itemId).getBytes(StandardCharsets.UTF_8))
+    private String policyIdOf(String sourceKey) {
+        return UUID.nameUUIDFromBytes(("policy:" + sourceKey).getBytes(StandardCharsets.UTF_8))
                 .toString();
     }
 

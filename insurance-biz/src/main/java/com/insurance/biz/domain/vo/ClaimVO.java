@@ -10,10 +10,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 理赔出参。
+ * 理赔出参（用户视角）。
  * <p>
- * 保单号和产品名不在 claims 表里，是查保单、产品补进来的 ——
- * 用户看理赔记录时，最先想确认的就是"哪张保单、什么产品"。
+ * amount 是申请金额，settledAmount 是审核通过后的核定金额；
+ * 后者只在 approved / paid 状态下有值。
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record ClaimVO(
@@ -25,17 +25,13 @@ public record ClaimVO(
         String productName,
         String claimType,
         BigDecimal amount,
+        BigDecimal settledAmount,
         String description,
         String status,
         LocalDateTime submittedAt,
         LocalDateTime updatedAt
 ) {
 
-    /**
-     * @param claim   理赔实体
-     * @param policy  关联保单；理论上不会为 null（外键约束），保险起见做空值保护
-     * @param product 关联产品，可能为空
-     */
     public static ClaimVO from(Claim claim, Policy policy, Product product) {
         return new ClaimVO(
                 claim.getId(),
@@ -46,6 +42,7 @@ public record ClaimVO(
                 product == null ? null : product.getName(),
                 claim.getClaimType(),
                 claim.getAmount(),
+                claim.getSettledAmount(),
                 claim.getDescription(),
                 claim.getStatus(),
                 claim.getSubmittedAt(),

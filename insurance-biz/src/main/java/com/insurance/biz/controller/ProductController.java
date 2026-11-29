@@ -1,9 +1,10 @@
 package com.insurance.biz.controller;
 
+import com.insurance.biz.common.domain.PageVO;
 import com.insurance.biz.common.domain.R;
 import com.insurance.biz.config.OpenApiConfig;
 import com.insurance.biz.domain.vo.PricingFormVO;
-import com.insurance.biz.domain.vo.ProductPageVO;
+import com.insurance.biz.domain.vo.ProductVO;
 import com.insurance.biz.service.IPremiumQuoteService;
 import com.insurance.biz.service.IProductService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,7 +35,7 @@ public class ProductController {
 
     @Operation(summary = "在售产品列表", description = "支持按险种筛选与分页")
     @GetMapping
-    public R<ProductPageVO> list(
+    public R<PageVO<ProductVO>> list(
             @Parameter(description = "险种：medical / critical_illness / life / accident，不传为全部")
             @RequestParam(required = false) String category,
 

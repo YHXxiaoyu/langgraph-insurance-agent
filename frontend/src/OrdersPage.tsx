@@ -1,9 +1,18 @@
 import { ArrowLeftOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Alert, Button, Empty, Skeleton } from 'antd';
+import { Alert, Button, Empty, Pagination, Skeleton } from 'antd';
 import { useEffect, useState } from 'react';
 
-import { ApiError, cancelOrder, errorText, listOrders, payOrder } from './api';
+import {
+  ApiError,
+  cancelOrder,
+  createPayment,
+  errorText,
+  listOrders,
+  mockPayment,
+} from './api';
+import { NotificationBell } from './NotificationBell';
 import { OrderCard } from './insuranceCards';
+import { confirmMockPayment } from './paymentDialog';
 import type { AuthSession, Order } from './types';
 
 interface OrdersPageProps {
@@ -22,14 +31,23 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  const PAGE_SIZE = 10;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError(null);
-    listOrders()
+    listOrders(page, PAGE_SIZE)
       .then((result) => {
-        if (alive) setOrders(result);
+        if (!alive) return;
+        setOrders(result.items);
+        setTotal(result.total);
+        if (result.pages > 0 && page > result.pages) {
+          setPage(1);
+        }
       })
       .catch((reason) => {
         if (!alive) return;
@@ -45,9 +63,9 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, page]);
 
-  // 待支付单独计数，摆在标题里提醒用户还有没付完的单
+  // 当前页里待支付的数量，摆在标题里提醒用户还有没付完的单
   const unpaid = orders.filter((order) => order.status === 'pending_payment').length;
 
   // 正在处理的订单 id：用来禁用按钮，防止连点
@@ -59,7 +77,11 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
     setBusyId(order.id);
     setActionError(null);
     try {
-      await payOrder(order.id);
+      // 继续支付走和投保页相同的流程：创建/复用支付单 → 模拟收银台 → 回调确认
+      const payment = await createPayment(order.id);
+      const confirmed = await confirmMockPayment(payment);
+      if (!confirmed) return;
+      await mockPayment(payment.payment_number);
       setReloadKey((value) => value + 1);
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) {
@@ -98,6 +120,7 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
           <span><strong>安心保</strong><small>我的订单</small></span>
         </div>
         <div>
+          <NotificationBell />
           <span>{session.user.displayName || session.user.username}</span>
           <Button onClick={onOpenPolicies}>我的保单</Button>
           <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回商城</Button>
@@ -111,8 +134,8 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
             {loading
               ? '正在加载你的订单'
               : unpaid > 0
-                ? `共 ${orders.length} 笔订单，${unpaid} 笔待支付`
-                : `共 ${orders.length} 笔订单`}
+                ? `共 ${total} 笔订单，本页 ${unpaid} 笔待支付`
+                : `共 ${total} 笔订单`}
           </h1>
           <p>一次投保生成一笔订单，支付成功后在同一笔订单里生成保单。</p>
         </section>
@@ -133,7 +156,7 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
 
         {loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
 
-        {!loading && !error && orders.length === 0 ? (
+        {!loading && !error && total === 0 ? (
           <Empty description="还没有订单。投保流程里点「支付」后会生成订单。" />
         ) : null}
 
@@ -148,6 +171,17 @@ export function OrdersPage({ session, onBack, onSessionExpired, onOpenPolicies }
             />
           ))}
         </div>
+
+        {total > PAGE_SIZE ? (
+          <Pagination
+            className="products-pagination"
+            current={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        ) : null}
       </main>
     </div>
   );

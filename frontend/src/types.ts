@@ -20,6 +20,8 @@ export interface UserSummary {
   username: string;
   email: string;
   displayName: string | null;
+  /** customer / operator；老会话没有这个字段，按普通用户处理 */
+  role?: string | null;
 }
 
 export interface AuthSession {
@@ -32,6 +34,7 @@ export interface LoginResult {
   token: string;
   user_id: number;
   username: string;
+  role?: string | null;
 }
 
 export interface ChatThread {
@@ -123,6 +126,14 @@ export type AdditionalInfo =
  * 与上面的 AdditionalPolicy 区分开：那个是 Agent 在对话里推出来的
  * additional_info 结构（字段很不固定），这个是「我的保单」页面的真实接口数据。
  */
+/** 被保人信息快照，后端存 JSON，字段为 snake_case */
+export interface InsuredInfo {
+  name?: string | null;
+  id_number?: string | null;
+  phone?: string | null;
+  relationship?: string | null;
+}
+
 export interface Policy {
   id: string;
   policy_number?: string | null;
@@ -133,6 +144,8 @@ export interface Policy {
   status?: string | null;
   effective_at?: string | null;
   expires_at?: string | null;
+  /** 出单时的被保人快照；老保单为 null */
+  insured_profile?: InsuredInfo | null;
   created_at?: string | null;
   [key: string]: unknown;
 }
@@ -151,6 +164,29 @@ export interface OrderItem {
   product_name?: string | null;
   premium?: number | string | null;
   priority?: number | null;
+}
+
+/**
+ * 通用分页结果，字段名与 Java 侧 PageVO 的 snake_case 对齐。
+ * 产品、订单、保单、理赔四个列表接口都用这一种形状。
+ */
+export interface PageResult<T> {
+  items: T[];
+  page: number;
+  page_size: number;
+  total: number;
+  pages: number;
+}
+
+/** 支付单，字段对齐 Java 侧 PaymentVO */
+export interface Payment {
+  id: string;
+  payment_number: string;
+  order_id: string;
+  amount?: number | string | null;
+  channel?: string | null;
+  status?: string | null;
+  pay_url?: string | null;
 }
 
 /** 投保订单，字段对齐 Java 侧 OrderVO */
@@ -203,11 +239,57 @@ export interface Claim {
   product_name?: string | null;
   claim_type?: string | null;
   amount?: number | string | null;
+  /** 审核通过后的核定金额；审核前为 null */
+  settled_amount?: number | string | null;
   description?: string | null;
   status?: string | null;
   submitted_at?: string | null;
   updated_at?: string | null;
   [key: string]: unknown;
+}
+
+/** 理赔材料元数据；文件本体在 OSS，不暴露对象 key */
+export interface ClaimMaterial {
+  id: string;
+  claim_id?: string | null;
+  original_name?: string | null;
+  content_type?: string | null;
+  size_bytes?: number | string | null;
+  created_at?: string | null;
+}
+
+/** 站内信 */
+export interface Notification {
+  id: string;
+  type?: string | null;
+  title?: string | null;
+  content?: string | null;
+  ref_type?: string | null;
+  ref_id?: string | null;
+  read?: boolean;
+  read_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface UnreadCount {
+  count: number;
+}
+
+/** 理赔状态流水 */
+export interface ClaimStatusLog {
+  from_status?: string | null;
+  to_status?: string | null;
+  operator_id?: number | null;
+  operator_name?: string | null;
+  note?: string | null;
+  created_at?: string | null;
+}
+
+/** 审核端看到的理赔 */
+export interface AdminClaim extends Claim {
+  user_id?: number | null;
+  username?: string | null;
+  logs?: ClaimStatusLog[];
 }
 
 /** 理赔材料清单，字段对齐 Java 侧 ClaimMaterialsVO */

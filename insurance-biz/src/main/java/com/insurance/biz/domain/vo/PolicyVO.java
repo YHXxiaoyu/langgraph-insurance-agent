@@ -6,6 +6,7 @@ import com.insurance.biz.domain.po.Policy;
 import com.insurance.biz.domain.po.Product;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * 保单出参。
@@ -25,6 +26,8 @@ public record PolicyVO(
         String status,
         LocalDateTime effectiveAt,
         LocalDateTime expiresAt,
+        /** 被保人信息快照；老保单没有这个字段时为 null */
+        Map<String, Object> insuredProfile,
         LocalDateTime createdAt
 ) {
 
@@ -43,6 +46,7 @@ public record PolicyVO(
                 policy.getStatus(),
                 policy.getEffectiveAt(),
                 policy.getExpiresAt(),
+                policy.getInsuredProfile(),
                 policy.getCreatedAt());
     }
 }

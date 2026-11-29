@@ -1,7 +1,13 @@
 -- ============================================================
 -- 安心保 业务库（insurance_biz）完整建表脚本
--- 由 deploy/postgres/init/01-init-biz-schema.sql 翻译而来
--- 共 16 张表：基础 / 费率 / 报价 / 交易 / 方案 / 会话
+--
+-- ⚠️ 这个文件现在只用于 MySQL 容器的 docker-entrypoint-initdb.d（空卷时执行一次）。
+--    表结构的唯一事实来源已改为 insurance-biz/src/main/resources/db/migration/：
+--      V1__baseline.sql      基线结构（与这个文件保持一致）
+--      V2__... 及以后          增量变更，只存在于 Flyway 目录
+--    改表请新增 Flyway 迁移，不要只改这里；否则容器初始化过的库
+--    会在 Flyway 执行 V2 时因为对象已存在而失败。
+-- ============================================================
 --
 -- 翻译约定：
 --   BIGSERIAL          -> BIGINT AUTO_INCREMENT
@@ -33,11 +39,13 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL COMMENT 'BCrypt 密码摘要',
     display_name  VARCHAR(100) COMMENT '展示名',
     status        VARCHAR(30)  NOT NULL DEFAULT 'active',
+    role          VARCHAR(20)  NOT NULL DEFAULT 'customer' COMMENT 'customer / operator',
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_users_username (username),
-    UNIQUE KEY uk_users_email (email)
+    UNIQUE KEY uk_users_email (email),
+    CONSTRAINT chk_users_role CHECK (role IN ('customer', 'operator'))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = '用户账号';
 
@@ -257,6 +265,7 @@ CREATE TABLE IF NOT EXISTS orders (
     quote_ids               JSON          NOT NULL DEFAULT (JSON_ARRAY()) COMMENT '引用的试算记录 ID',
     total_premium           DECIMAL(14,2) NOT NULL,
     recommendation_snapshot JSON          COMMENT '推荐方案快照',
+    insured_profile         JSON          COMMENT '被保人信息快照',
     status                  VARCHAR(30)   NOT NULL DEFAULT 'pending_payment',
     created_at              DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at              DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -272,10 +281,36 @@ CREATE TABLE IF NOT EXISTS orders (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = '投保订单';
 
+-- 支付单：一次"去收银台付款"的流水。
+-- 订单可以有多张支付单（超时关闭后重新发起），但同一时刻最多一张 pending；
+-- 订单状态只由渠道回调推进，不信任前端。
+CREATE TABLE IF NOT EXISTS payments (
+    id                CHAR(36)      NOT NULL,
+    payment_number    VARCHAR(40)   NOT NULL COMMENT '给渠道和用户看的支付单号',
+    order_id          CHAR(36)      NOT NULL,
+    user_id           BIGINT        NOT NULL,
+    amount            DECIMAL(14,2) NOT NULL,
+    channel           VARCHAR(20)   NOT NULL DEFAULT 'mock' COMMENT 'mock / wechat / alipay',
+    status            VARCHAR(20)   NOT NULL DEFAULT 'pending' COMMENT 'pending / paid / closed',
+    provider_trade_no VARCHAR(64)   COMMENT '渠道流水号，对账用',
+    paid_at           DATETIME,
+    created_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_payments_number (payment_number),
+    KEY idx_payments_order (order_id),
+    KEY idx_payments_user (user_id),
+    CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders (id),
+    CONSTRAINT fk_payments_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT chk_payments_status CHECK (status IN ('pending', 'paid', 'closed'))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = '支付单';
+
 CREATE TABLE IF NOT EXISTS policies (
     id            CHAR(36)      NOT NULL,
     user_id       BIGINT        NOT NULL,
     product_id    BIGINT        NOT NULL,
+    insured_profile JSON        COMMENT '出单时的被保人信息快照',
     policy_number VARCHAR(60)   NOT NULL,
     status        VARCHAR(20)   NOT NULL DEFAULT 'active',
     effective_at  DATETIME      NOT NULL COMMENT '生效时间',
@@ -298,13 +333,16 @@ CREATE TABLE IF NOT EXISTS claims (
     policy_id    CHAR(36),
     claim_number VARCHAR(60)   COMMENT '理赔单号，MySQL 唯一索引允许多个 NULL',
     claim_type   VARCHAR(50)   NOT NULL,
-    amount       DECIMAL(14,2) COMMENT '赔付金额',
+    amount       DECIMAL(14,2) COMMENT '申请金额',
+    settled_amount DECIMAL(14,2) COMMENT '核定赔付金额（审核通过时写入）',
     description  TEXT,
     status       VARCHAR(30)   NOT NULL DEFAULT 'submitted',
+    idempotency_key VARCHAR(64) COMMENT '客户端提交幂等键；MySQL 唯一索引允许多个 NULL',
     submitted_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_claims_number (claim_number),
+    UNIQUE KEY uk_claims_idempotency (idempotency_key),
     KEY idx_claims_user (user_id),
     KEY idx_claims_user_policy_updated (user_id, policy_id, updated_at DESC),
     CONSTRAINT fk_claims_user FOREIGN KEY (user_id) REFERENCES users (id),
@@ -314,6 +352,42 @@ CREATE TABLE IF NOT EXISTS claims (
     CONSTRAINT chk_claims_status CHECK (status IN ('submitted', 'reviewing', 'approved', 'rejected', 'paid'))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = '理赔申请';
+
+-- 理赔状态流水：谁、什么时候、把状态从什么改成了什么、理由是什么。
+-- 没有它，审核端只能"改完就忘"，用户质疑时无法回溯
+CREATE TABLE IF NOT EXISTS claim_status_logs (
+    id          CHAR(36)     NOT NULL,
+    claim_id    CHAR(36)     NOT NULL,
+    from_status VARCHAR(30)  NOT NULL COMMENT '初始提交记 none',
+    to_status   VARCHAR(30)  NOT NULL,
+    operator_id BIGINT       NOT NULL,
+    note        VARCHAR(500),
+    created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_claim_logs_claim (claim_id, created_at),
+    CONSTRAINT fk_claim_logs_claim FOREIGN KEY (claim_id) REFERENCES claims (id),
+    CONSTRAINT fk_claim_logs_operator FOREIGN KEY (operator_id) REFERENCES users (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = '理赔状态流水';
+
+-- 站内信：理赔状态变化、出单等事件写给用户的通知。
+-- 只落库 + 前端轮询，不依赖短信/邮件/微信等外部账号
+CREATE TABLE IF NOT EXISTS notifications (
+    id         CHAR(36)     NOT NULL,
+    user_id    BIGINT       NOT NULL,
+    type       VARCHAR(40)  NOT NULL COMMENT 'claim_status / policy',
+    title      VARCHAR(120) NOT NULL,
+    content    VARCHAR(500) NOT NULL,
+    ref_type   VARCHAR(30)  COMMENT 'claim / order / policy',
+    ref_id     CHAR(36),
+    read_at    DATETIME     NULL COMMENT '已读时间，NULL 表示未读',
+    created_at DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_notifications_user_created (user_id, created_at DESC),
+    KEY idx_notifications_user_unread (user_id, read_at),
+    CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
+  COMMENT = '站内信';
 
 -- ============================================================
 -- 五、保险方案

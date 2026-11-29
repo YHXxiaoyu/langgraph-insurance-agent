@@ -31,6 +31,9 @@ public class User {
     /** 账号状态，靠 MybatisEnumTypeHandler 与数据库的 active / disabled 互转 */
     private UserStatus status;
 
+    /** 角色：customer 普通用户 / operator 运营（可进审核台） */
+    private String role;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -1,17 +1,23 @@
 import { readSession } from './auth';
 import type {
+  AdminClaim,
   ChatHistory,
   ChatThread,
   Claim,
+  ClaimMaterial,
   ClaimMaterials,
   InsuranceCategory,
   LoginResult,
+  Notification,
   Order,
+  PageResult,
+  Payment,
   PlanInterrupt,
   Policy,
   PremiumQuote,
   PricingForm,
   Product,
+  UnreadCount,
 } from './types';
 
 export const API_BASE = '/api/v1';
@@ -125,13 +131,34 @@ export async function login(username: string, password: string): Promise<LoginRe
   return unwrap<LoginResult>(response);
 }
 
-/** 产品分页结果，字段名与 Java 侧 ProductPageVO 的 snake_case 对齐 */
-export interface ProductPage {
-  items: Product[];
-  page: number;
-  page_size: number;
-  total: number;
-  pages: number;
+/**
+ * 运营登录：独立入口，只接受 role=operator 的账号。
+ * 客户登录接口会拒绝运营账号，两边互不串门。
+ */
+export async function adminLogin(username: string, password: string): Promise<LoginResult> {
+  const response = await fetch(`${API_BASE}/admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  return unwrap<LoginResult>(response);
+}
+
+/**
+ * 注册。Java 侧成功后直接返回 token，所以注册完不需要再登录一次。
+ * 用户名 3~80 位、密码 6~64 位，规则在后端也有同样的校验。
+ */
+export async function register(
+  username: string,
+  email: string,
+  password: string,
+): Promise<LoginResult> {
+  const response = await fetch(`${API_BASE}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, email, password }),
+  });
+  return unwrap<LoginResult>(response);
 }
 
 export function listProducts(
@@ -139,14 +166,14 @@ export function listProducts(
   page: number,
   pageSize: number,
   signal?: AbortSignal,
-): Promise<ProductPage> {
+): Promise<PageResult<Product>> {
   const params = new URLSearchParams();
   if (category !== 'all') {
     params.set('category', category);
   }
   params.set('page', String(page));
   params.set('pageSize', String(pageSize));
-  return publicRequest<ProductPage>(`/products?${params.toString()}`, { signal });
+  return publicRequest<PageResult<Product>>(`/products?${params.toString()}`, { signal });
 }
 
 export function getInsurancePlan(planId: string): Promise<unknown> {
@@ -154,8 +181,15 @@ export function getInsurancePlan(planId: string): Promise<unknown> {
 }
 
 /** 我的保单，Java 侧已按生效时间倒序并做了到期状态懒更新 */
-export function listPolicies(): Promise<Policy[]> {
-  return authorizedRequest<Policy[]>('/policies');
+export function listPolicies(page = 1, pageSize = 10): Promise<PageResult<Policy>> {
+  return authorizedRequest<PageResult<Policy>>(
+    `/policies?page=${page}&pageSize=${pageSize}`,
+  );
+}
+
+/** 保单详情：理赔页只需要这一张，不用把整个列表拉回来 */
+export function getPolicy(policyId: string): Promise<Policy> {
+  return authorizedRequest<Policy>(`/policies/${encodeURIComponent(policyId)}`);
 }
 
 /**
@@ -165,6 +199,13 @@ export function listPolicies(): Promise<Policy[]> {
 export function createOrder(input: {
   planId: string;
   itemIds: string[];
+  /** 被保人信息：下单必填，出单后写进保单快照 */
+  insured: {
+    name: string;
+    idNumber: string;
+    phone: string;
+    relationship: string;
+  };
   threadId?: string;
   /** 试算结果 id：带上它，订单金额就按试算价算，而不是方案项的预算价 */
   quoteId?: string;
@@ -175,16 +216,55 @@ export function createOrder(input: {
   });
 }
 
-/** 支付：订单转已支付，Java 同事务里发保单 + 把方案项标记已投保 */
-export function payOrder(orderId: string): Promise<Order> {
-  return authorizedRequest<Order>(`/orders/${encodeURIComponent(orderId)}/pay`, {
+/**
+ * 直接投保：产品 + 试算报价下单，不经过 AI 方案。
+ * 价格只能来自试算（quoteId 必填），这样订单金额永远有唯一来源。
+ */
+export function createDirectOrder(input: {
+  productId: string;
+  quoteId: string;
+  /** 被保人信息：下单必填，出单后写进保单快照 */
+  insured: {
+    name: string;
+    idNumber: string;
+    phone: string;
+    relationship: string;
+  };
+  threadId?: string;
+}): Promise<Order> {
+  return authorizedRequest<Order>('/orders/direct', {
     method: 'POST',
+    body: JSON.stringify(input),
   });
 }
 
-/** 我的订单，按下单时间倒序 */
-export function listOrders(): Promise<Order[]> {
-  return authorizedRequest<Order[]>('/orders');
+/**
+ * 创建支付单：金额由后端从订单取，前端不能定价。
+ * 同一订单已有待支付单时，后端会直接返回那一张。
+ */
+export function createPayment(orderId: string): Promise<Payment> {
+  return authorizedRequest<Payment>('/payments', {
+    method: 'POST',
+    body: JSON.stringify({ orderId }),
+  });
+}
+
+/**
+ * 模拟收银台支付：让后端模拟"渠道支付成功并回调"。
+ * 真实接渠道后这个接口会被删掉，改成跳转 payment.pay_url。
+ */
+export function mockPayment(paymentNumber: string): Promise<Payment> {
+  return authorizedRequest<Payment>(
+    `/payments/${encodeURIComponent(paymentNumber)}/mock-pay`,
+    { method: 'POST' },
+  );
+}
+
+/** 我的订单，按下单时间倒序，分页 */
+export function listOrders(page = 1, pageSize = 10): Promise<PageResult<Order>> {
+  return authorizedRequest<PageResult<Order>>(
+    `/orders?page=${page}&pageSize=${pageSize}`,
+  );
 }
 
 /**
@@ -197,9 +277,147 @@ export function cancelOrder(orderId: string): Promise<Order> {
   });
 }
 
-/** 我的理赔记录，按提交时间倒序 */
-export function listClaims(): Promise<Claim[]> {
-  return authorizedRequest<Claim[]>('/claims');
+/** 我的理赔记录，按提交时间倒序，分页 */
+export function listClaims(page = 1, pageSize = 10): Promise<PageResult<Claim>> {
+  return authorizedRequest<PageResult<Claim>>(
+    `/claims?page=${page}&pageSize=${pageSize}`,
+  );
+}
+
+/** 我的站内信，按时间倒序，分页 */
+export function listNotifications(page = 1, pageSize = 10): Promise<PageResult<Notification>> {
+  return authorizedRequest<PageResult<Notification>>(
+    `/notifications?page=${page}&pageSize=${pageSize}`,
+  );
+}
+
+/** 未读数量，头部铃铛的徽标用 */
+export function notificationUnreadCount(): Promise<UnreadCount> {
+  return authorizedRequest<UnreadCount>('/notifications/unread-count');
+}
+
+/** 标记一条已读 */
+export function markNotificationRead(notificationId: string): Promise<void> {
+  return authorizedRequest<void>(
+    `/notifications/${encodeURIComponent(notificationId)}/read`,
+    { method: 'POST' },
+  );
+}
+
+/** 全部已读 */
+export function markAllNotificationsRead(): Promise<void> {
+  return authorizedRequest<void>('/notifications/read-all', { method: 'POST' });
+}
+
+/** 理赔材料列表 */
+export function listClaimMaterials(claimId: string): Promise<ClaimMaterial[]> {
+  return authorizedRequest<ClaimMaterial[]>(
+    `/claims/${encodeURIComponent(claimId)}/materials`,
+  );
+}
+
+/** 上传材料：multipart，不能手动设置 Content-Type（浏览器要带 boundary） */
+export async function uploadClaimMaterial(
+  claimId: string,
+  file: File,
+): Promise<ClaimMaterial> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(
+    `${API_BASE}/claims/${encodeURIComponent(claimId)}/materials`,
+    { method: 'POST', headers: authHeaders(), body: form },
+  );
+  return unwrap<ClaimMaterial>(response);
+}
+
+/** 删除材料：理赔结案后后端会拒绝 */
+export function deleteClaimMaterial(claimId: string, materialId: string): Promise<void> {
+  return authorizedRequest<void>(
+    `/claims/${encodeURIComponent(claimId)}/materials/${encodeURIComponent(materialId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+/** 下载材料：带令牌 fetch，拿到 blob 后触发浏览器下载 */
+export function downloadClaimMaterial(claimId: string, materialId: string): Promise<void> {
+  return downloadFile(
+    `/claims/${encodeURIComponent(claimId)}/materials/${encodeURIComponent(materialId)}/download`,
+  );
+}
+
+/** 审核端：某条理赔的材料列表 */
+export function adminListClaimMaterials(claimId: string): Promise<ClaimMaterial[]> {
+  return authorizedRequest<ClaimMaterial[]>(
+    `/admin/claims/${encodeURIComponent(claimId)}/materials`,
+  );
+}
+
+/** 审核端：下载材料 */
+export function adminDownloadClaimMaterial(claimId: string, materialId: string): Promise<void> {
+  return downloadFile(
+    `/admin/claims/${encodeURIComponent(claimId)}/materials/${encodeURIComponent(materialId)}/download`,
+  );
+}
+
+/** 文件下载：鉴权 fetch → blob → 触发保存，文件名从 Content-Disposition 取 */
+async function downloadFile(path: string): Promise<void> {
+  const response = await fetch(`${API_BASE}${path}`, { headers: authHeaders() });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as RawBody | null;
+    throw new ApiError(
+      typeof body?.msg === 'string' ? body.msg : '下载失败，请稍后重试',
+      response.status,
+      traceIdOf(response),
+    );
+  }
+  const blob = await response.blob();
+  const filename = filenameOf(response.headers.get('Content-Disposition'));
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function filenameOf(disposition: string | null): string {
+  if (!disposition) return 'material';
+  // Java 的 ContentDisposition 会输出 filename*=UTF-8''%E4%B8%AD%E6%96%87.pdf
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (star) return decodeURIComponent(star[1]);
+  const plain = /filename="?([^";]+)"?/i.exec(disposition);
+  return plain ? plain[1] : 'material';
+}
+
+/** 审核端：理赔队列，可按状态筛选 */
+export function adminListClaims(params: {
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageResult<AdminClaim>> {
+  const search = new URLSearchParams();
+  if (params.status) search.set('status', params.status);
+  search.set('page', String(params.page ?? 1));
+  search.set('pageSize', String(params.pageSize ?? 10));
+  return authorizedRequest<PageResult<AdminClaim>>(`/admin/claims?${search.toString()}`);
+}
+
+/** 审核端：理赔详情（带状态流水） */
+export function adminGetClaim(claimId: string): Promise<AdminClaim> {
+  return authorizedRequest<AdminClaim>(`/admin/claims/${encodeURIComponent(claimId)}`);
+}
+
+/** 审核端：推进状态；非法迁移或并发冲突会返回 409 */
+export function adminTransitionClaim(
+  claimId: string,
+  input: { status: string; settledAmount?: number; note?: string },
+): Promise<AdminClaim> {
+  return authorizedRequest<AdminClaim>(
+    `/admin/claims/${encodeURIComponent(claimId)}/status`,
+    { method: 'PATCH', body: JSON.stringify(input) },
+  );
 }
 
 /**
@@ -218,6 +436,8 @@ export function getClaimMaterials(policyId: string): Promise<ClaimMaterials> {
  */
 export function createClaim(input: {
   policyId: string;
+  /** 这一次提交的唯一 id：重试必须复用，成功后换新的，后端靠它做幂等 */
+  requestId: string;
   claimType: string;
   amount?: number;
   description?: string;

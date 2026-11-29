@@ -109,7 +109,8 @@ public class InsurancePlanServiceImpl extends ServiceImpl<InsurancePlanMapper, I
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public MarkInsuredVO markItemInsured(String planId, String itemId) {
+    public MarkInsuredVO markItemInsured(String planId, String itemId,
+                                         java.util.Map<String, Object> insuredProfile) {
         // 1.方案必须属于当前用户；别人的方案在这里就是"查不到"
         InsurancePlan plan = requireOwned(planId);
 
@@ -145,7 +146,7 @@ public class InsurancePlanServiceImpl extends ServiceImpl<InsurancePlanMapper, I
 
         // 5.发保单。幂等由方案项 id 派生主键保证：重复调用拿到的是同一张，
         //   和上面的状态更新在同一个事务里，要么都成功要么都回滚
-        PolicyVO policy = policyService.issueForPlanItem(plan.getUserId(), item);
+        PolicyVO policy = policyService.issueForPlanItem(plan.getUserId(), item, insuredProfile);
 
         // 6.方案最新状态和保单一起返回，支付页可以直接显示保单号
         return new MarkInsuredVO(toVO(getById(planId)), policy);

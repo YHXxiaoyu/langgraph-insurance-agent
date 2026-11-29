@@ -584,6 +584,139 @@ Java 删 `chat_threads` 记录后，Python 侧要清掉对应 thread 的 checkpo
   - 过程记录：无社保用例第一次断言写成"有社保 × 1.3"精确相等，被公式的舍入（348.075 → 348.08）打回，
     改成比比值 —— 测试第一次就抓到了自己的假设错误
 
+- [x] **直接投保链路：把购买入口从 AI 方案里解耦（2026-11-29）**
+  - 问题：`CreateOrderDTO` 强制 `planId + itemIds`，前端 `/apply` 只有顾问方案卡一个入口 ——
+    不经过 AI 就下不了单，业务成了 AI 的附属
+  - 后端：新增 `POST /api/v1/orders/direct`（`CreateDirectOrderDTO`，`quoteId` 必填，价格只能来自试算）；
+    订单项合成一条（`planId/planItemId` 为空）；幂等键 `MD5(user|direct|product|quote)`；
+    `pay` 按 `planItemId` 是否为空分流，方案路径与直投共用同一套支付 / 取消 / 列表
+  - 保单：新增 `IPolicyService.issueForOrder`，主键来源 `policy:order:{orderId}:{productId}`；
+    方案路径主键保持 `policy:{itemId}` 不变，历史数据零影响；公共逻辑抽成私有 `issue(...)`
+  - 前端：产品卡「立即投保」→ `/apply?product_id=`；投保页按参数分 plan / direct / invalid 三种模式
+  - 无 DDL：方案信息本就在 `items` JSON 和可空的 `recommendation_snapshot` 里
+  - 测试：`OrderIdempotencyTest` 7 例（新增 3 例）、新增 `PolicyKeyTest` 2 例，全量 **30 例通过**
+  - 实测：直投下单→支付→出单 `AH20261129CA3E0C7D13`；重复下单同一张、重复支付同一张保单；
+    产品不匹配 400、缺 quoteId 400、不存在报价 404、未登录 401；取消后同一报价可重新下单；
+    方案老路径回归（方案项 insured + 保单）正常；测试数据已清理
+  - 文档：`insurance-biz/docs/stage-13-direct-purchase-notes.md`
+
+- [x] **列表分页 + 登录守卫 + 注册入口（2026-11-29）**
+  - 后端：`ProductPageVO` 抽成通用 `PageVO<T>`（products / orders / policies / claims 共用一个形状）；
+    新增 `Paging` 收敛 page/size（size 上限 50）；三个列表接口加 `page` / `pageSize`，
+    默认 1 / 10；内部理赔接口保持固定 20 条不翻页
+  - 前端：三个页面接 `Pagination`，标题「共 N 条」改用后端 `total`；
+    理赔页从"拉全部保单再 find"改成 `GET /policies/{id}` 单查
+  - 服务保障：导航项从"滚到底部锚点"改成弹窗，说明投保流程、理赔流程、服务承诺
+  - 未登录可见性：导航只显示「保险产品 / 服务保障」，三个个人中心入口登录后才出现；
+    直接访问受保护 URL 仍弹登录框；「立即投保」「咨询顾问」保留登录后自动续跳
+    （`pendingApply` / `consultAfterLogin`）；顺手修了 `consultAfterLogin` 用
+    `initialAuthOpen` 初始化导致"直接访问 /policies 登录后被带去顾问页"的旧 bug
+  - 注册：`AuthModal` 支持登录 / 注册切换（注册多邮箱字段，后端注册即返回 token）；
+    移除登录框里写死的 `tester7308 / 123456` 预填
+  - 验证：30 例单测通过；分页实测 3 订单 → 第 1 页 2 条 / 第 2 页 1 条，
+    非法 `page=0&pageSize=999` 收敛为 1 / 50；测试数据已清理；`tsc --noEmit` 通过
+  - 文档：`insurance-biz/docs/stage-14-pagination-and-auth-notes.md`
+
+- [x] **理赔提交幂等（2026-11-29）**
+  - 问题：理赔创建没有幂等键，用户连点「提交理赔申请」会出多条报案
+  - 设计：理赔没有天然唯一身份（同一保单可能真的报两次案），不能照抄订单的确定性键；
+    改由客户端为每次提交生成 `requestId`，键 = `MD5(用户|claim|requestId|保单|类型|金额|描述)`
+  - 后端：`CreateClaimDTO.requestId` 必填；`claims` 新增 `idempotency_key` + 唯一索引；
+    先查后插 + `DuplicateKeyException` 兜底并发；金额去掉尾零、描述 trim 后再入键
+  - 表结构：线上库已手动执行 ALTER，`01-schema.sql` 同步（新环境自动带上）；
+    再次暴露 init SQL 只在空卷执行、没有版本化迁移的问题
+  - 前端：`ClaimsPage` 在一次提交里复用 requestId，成功后才换新的
+  - 测试：新增 `ClaimIdempotencyTest`（3 例），全量 **33 例通过**；
+    接口实测同 requestId 两次返回同一条、换 requestId 生成新理赔
+  - 文档：`insurance-biz/docs/stage-15-claim-idempotency-notes.md`
+
+- [x] **支付网关：模拟渠道 + 真实回调架构（2026-11-29）**
+  - 问题：`/orders/{id}/pay` 直接把订单改成 paid，钱到底到没到没人证明
+  - 新增 `payments` 表（支付单号、订单、金额、渠道、状态、渠道流水号）；
+    `PaymentGateway` 抽象 + `MockPaymentGateway`（HMAC-SHA256、常量时间验签）
+  - 接口：`POST /payments` 创建（复用在途单）、`POST /payments/{no}/mock-pay` 模拟收银台、
+    `POST /payments/callback` 渠道回调（SecurityConfig 放行，靠签名校验）
+  - 回调处理：验签 → 按支付单号定位 → 核对金额 → `pending → paid` 条件更新 →
+    订单域 `markPaid` 发保单并写 `orders.confirmation_id`
+  - 订单：移除 `/orders/{id}/pay`；新增 `preparePayment`（归属/状态/报价校验）与
+    `markPaid`；取消订单时关闭 pending 支付单；`@Scheduled` 30 分钟超时关单
+  - 前端：投保页与订单页都改成「创建支付单 → 模拟收银台确认 → 回调确认」
+  - 测试：`MockPaymentGatewayTest` 4 例，全量 **37 例通过**；
+    接口实测覆盖 mock 支付、重复支付、外部回调、重放、错签名 401、金额不一致 400、
+    取消后迟到回调被忽略
+  - 文档：`insurance-biz/docs/stage-16-payment-gateway-notes.md`
+
+- [x] **被保人信息（2026-11-29）**
+  - 问题：试算只收影响价格的因素，保单上没有被保人姓名/证件号/手机号
+  - `InsuredInfoDTO`：姓名 2~30、证件号 15/18 位、手机号、与投保人关系；
+    `POST /orders` 与 `/orders/direct` 必填，`PATCH .../insured` 也改为必须带
+  - 快照：下单写 `orders.insured_profile`，出单时复制到 `policies.insured_profile`；
+    两列可空，历史数据不受影响；`01-schema.sql` 已同步
+  - 前端：确认页新增「被保人信息」表单，校验不通过不能支付；保单卡显示被保人
+  - 验证：保单 JSON 含姓名/证件/手机/关系，中文编码正确；缺字段 400、证件号非法 400；
+    全量 37 例测试通过
+  - 文档：`insurance-biz/docs/stage-17-insured-info-notes.md`
+
+- [x] **理赔审核端（2026-11-29）**
+  - 角色：`users.role`（customer / operator）；`LoginUser` 从数据库读角色，
+    `/api/v1/admin/**` 只允许 `ROLE_OPERATOR`；运营降级后旧 token 立即失效
+  - 状态机：`submitted → reviewing → approved → paid`，`rejected` 终态；
+    非法迁移 409；通过必须填核定金额、拒赔必须填理由
+  - 并发：`UPDATE ... WHERE status = 原状态` 条件更新（CAS），影响 0 行返回 409
+  - 核定金额：`claims.settled_amount` 独立一列，不覆盖申请金额
+  - 流水：`claim_status_logs`（毫秒精度），用户提交记 `none → submitted`，
+    每次流转记录操作人、理由；详情接口带完整时间线
+  - 接口：`GET /admin/claims`（状态筛选 + 分页）、`GET /admin/claims/{id}`、
+    `PATCH /admin/claims/{id}/status`
+  - 前端：运营登录后导航出现「理赔审核」；`/admin` 页面含筛选、表格、详情抽屉、
+    通过/拒赔弹窗；用户端理赔卡显示核定金额
+  - 账号：新建 `operator`（密码 `123456`），已提升为 operator
+  - 身份分离（B 方案）：独立运营登录 `POST /api/v1/admin/auth/login`，
+    客户登录拒绝运营、运营登录拒绝客户；运营不能下单/报案/发起支付
+    （Security 层 `hasRole("CUSTOMER")`）；前端独立 `/admin/login` 页面，
+    运营访问 `/` 直接落审核台，客户商城页脚保留「运营登录」入口
+  - 验证：客户/运营双向登录拒绝、运营下单 403、客户访问审核 403；
+    完整审核链路、409 非法迁移、400 缺理由、流水顺序均通过；
+    全量 37 例测试通过；测试数据已清理
+  - 文档：`insurance-biz/docs/stage-18-admin-claim-review-notes.md`
+
+- [x] **站内信（2026-11-29）**
+  - 新增 `notifications` 表（user_id / type / title / content / ref / read_at / created_at）
+  - 事件：报案受理、开始审核、审核通过、拒赔、赔付、保单生效；
+    与业务状态更新在同一个事务里，状态变了通知一定在，通知失败状态回滚
+  - 接口：列表（分页）、未读数、标记已读、全部已读；查询与更新都带 user_id
+  - 前端：首页/保单/订单/理赔顶栏铃铛 + 未读徽标（60 秒轮询），
+    抽屉列表分页，点一条即已读
+  - 验证：完整链路产生 5 条通知（保单生效 + 报案 + 三个审核节点），
+    未读 5 → 标记一条 4 → 全部已读 0；37 例测试通过；测试数据已清理
+  - 边界：只做站内信，不做短信/邮件/微信；轮询不是 SSE；没有运营侧通知
+  - 文档：`insurance-biz/docs/stage-19-notification-notes.md`
+
+- [x] **Flyway 表结构版本化（2026-11-29）**
+  - 依赖：`flyway-core` + `flyway-mysql`（版本由 Spring Boot 管理）
+  - 脚本：`db/migration/V1__baseline.sql`（当前完整结构）、
+    `V2__claim_list_index.sql`（理赔列表索引）
+  - 配置：`baseline-on-migrate=true`、`baseline-version=1`；
+    已有库标记为 V1 基线，空库从 V1 执行
+  - 验证：本地库基线成功，V2 自动执行，索引创建；
+    再次启动校验通过并提示当前版本 2；37 例测试通过
+  - 约束：已发布脚本不可修改；`01-schema.sql` 只作为容器初始化兜底且只与 V1 同步；
+    虚拟机旧库部署前需先升级到 V1 或重建（见文档警告）
+  - 文档：`insurance-biz/docs/stage-20-flyway-notes.md`
+
+- [x] **理赔材料上传（阿里云 OSS，2026-11-29）**
+  - 存储：`ObjectStorage` 接口 + `OssObjectStorage`（阿里云 SDK），bucket 私有；
+    RAM 子账号、密钥只进 `.env`
+  - 数据：`claim_materials` 元数据表，Flyway `V3__claim_materials.sql`；
+    对象 key 为 `claims/{claimId}/{uuid}`，不使用原文件名
+  - 接口：用户上传/列表/下载/删除，审核端列表/下载；
+    单文件 10MB、PDF/JPG/PNG、单理赔 10 个；`submitted/reviewing` 之外锁定
+  - 前端：理赔卡「材料」抽屉（上传/下载/删除），审核台详情展示并下载
+  - 验证：真实 OSS 上传→用户下载→审核下载→删除全通，字节一致；
+    非法类型 400、结案后上传 400；V3 已迁移；37 例测试通过
+  - 坑：bucket 在北京而 endpoint 配了杭州，OSS 拒绝访问；改正 endpoint 后正常
+  - 文档：`insurance-biz/docs/stage-21-claim-materials-notes.md`
+
 ### 🎯 核心（保留，约 4 人天）
 
 - [x] **Python pytest 基础**（2026-11-24 完成）

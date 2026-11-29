@@ -9,10 +9,13 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 把业务实体 User 适配成 Spring Security 认识的 UserDetails。
- * 登录成功后，这个对象会作为 Authentication 的 principal 存在 SecurityContext 里。
+ * <p>
+ * 角色从数据库读取，而不是从 JWT 里读：JWT 过滤器每个请求都会回库查一次用户，
+ * 所以运营被降级后，手上的旧 token 会立刻失去审核权限。
  */
 public class LoginUser implements UserDetails {
 
@@ -27,10 +30,12 @@ public class LoginUser implements UserDetails {
         return user.getId();
     }
 
-    /** 本项目暂时不分角色，所有登录用户都是普通用户 */
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return List.of(new SimpleGrantedAuthority("ROLE_USER"));
+        String role = user.getRole() == null || user.getRole().isBlank()
+                ? "customer"
+                : user.getRole();
+        return List.of(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase(Locale.ROOT)));
     }
 
     @Override

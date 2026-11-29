@@ -10,21 +10,34 @@ import { useEffect, useState } from 'react';
 
 import {
   ApiError,
+  createDirectOrder,
   createOrder,
+  createPayment,
   createPremiumQuote,
   errorText,
   getPricingForm,
-  payOrder,
+  mockPayment,
 } from './api';
 import { formatCategoryLabel } from './categoryLabels';
+import { confirmMockPayment } from './paymentDialog';
 import type { AuthSession, Order, PremiumQuote, PricingField, PricingForm } from './types';
 
 interface ApplicationPageProps {
   session: AuthSession;
+  /** 方案模式返回顾问页 */
   onBack: () => void;
+  /** 直接投保模式返回商城 */
+  onBackHome: () => void;
   onSessionExpired: () => void;
   onOpenPolicies: () => void;
 }
+
+/**
+ * 页面有两种入口，靠 URL 参数区分：
+ * - 带 plan_id + item_id：从顾问的方案卡片进来，支付后要回写方案项状态
+ * - 只带 product_id：从商城「立即投保」进来，支付后直接发保单
+ */
+type ApplyMode = 'plan' | 'direct' | 'invalid';
 
 /**
  * 三步：试算 → 确认 → 完成。
@@ -43,9 +56,23 @@ const GENDER_LABELS: Record<string, string> = {
   other: '其他',
 };
 
+/** 被保人与投保人的关系；value 和后端校验正则一致 */
+const RELATIONSHIP_OPTIONS = [
+  { value: 'self', label: '本人' },
+  { value: 'spouse', label: '配偶' },
+  { value: 'child', label: '子女' },
+  { value: 'parent', label: '父母' },
+  { value: 'other', label: '其他' },
+];
+
+/** 证件号：15 位，或 18 位（末位可为 X）；手机号：1 开头的 11 位 */
+const ID_NUMBER_PATTERN = /^(\d{15}|\d{17}[\dXx])$/;
+const PHONE_PATTERN = /^1[3-9]\d{9}$/;
+
 export function ApplicationPage({
   session,
   onBack,
+  onBackHome,
   onSessionExpired,
   onOpenPolicies,
 }: ApplicationPageProps) {
@@ -53,6 +80,7 @@ export function ApplicationPage({
   const productId = params.get('product_id');
   const planId = params.get('plan_id');
   const itemId = params.get('item_id');
+  const mode: ApplyMode = planId && itemId ? 'plan' : productId ? 'direct' : 'invalid';
 
   const [currentStep, setCurrentStep] = useState(0);
   const [paying, setPaying] = useState(false);
@@ -72,6 +100,14 @@ export function ApplicationPage({
   // 确认页的两项声明：真实投保里它们是必填的，这里也做成"不勾就不能付"
   const [agreedClause, setAgreedClause] = useState(false);
   const [agreedHealth, setAgreedHealth] = useState(false);
+
+  // 被保人信息：决定保单抬头，出单时会定格一份快照
+  const [insured, setInsured] = useState({
+    name: '',
+    idNumber: '',
+    phone: '',
+    relationship: 'self',
+  });
 
   // 进页面先拿表单定义：字段、默认值、选项都由后端给，前端不写死
   useEffect(() => {
@@ -140,18 +176,40 @@ export function ApplicationPage({
   }
 
   async function pay() {
-    if (!planId || !itemId || paying || paid || !quote) return;
+    if (mode === 'invalid' || paying || paid || !quote) return;
     setPaying(true);
     setError(null);
     try {
-      // 下单时带上试算 id：订单金额按试算价算，而不是方案项里的预算估计
-      const created = await createOrder({
-        planId,
-        itemIds: [itemId],
-        quoteId: quote.id,
-      });
-      const paidOrder = await payOrder(created.id);
-      setOrder(paidOrder);
+      // 两种入口走两个接口，但都带上试算 id：订单金额只能来自试算价。
+      // 方案项归属、试算归属/有效期/产品一致性都由 Java 校验
+      const insuredPayload = {
+        name: insured.name.trim(),
+        idNumber: insured.idNumber.trim(),
+        phone: insured.phone.trim(),
+        relationship: insured.relationship,
+      };
+      const created = mode === 'plan' && planId && itemId
+        ? await createOrder({
+          planId,
+          itemIds: [itemId],
+          insured: insuredPayload,
+          quoteId: quote.id,
+        })
+        : await createDirectOrder({
+          productId: productId ?? '',
+          quoteId: quote.id,
+          insured: insuredPayload,
+        });
+      // 下单后创建支付单，再弹模拟收银台；订单状态只由支付回调推进
+      const payment = await createPayment(created.id);
+      const confirmed = await confirmMockPayment(payment);
+      if (!confirmed) {
+        setOrder(created);
+        setError('订单已创建，可在「我的订单」里继续支付');
+        return;
+      }
+      await mockPayment(payment.payment_number);
+      setOrder(created);
       setPaid(true);
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) {
@@ -172,7 +230,10 @@ export function ApplicationPage({
     setAgreedHealth(false);
   }
 
-  const canConfirm = agreedClause && agreedHealth && !paying;
+  const insuredValid = insured.name.trim().length >= 2
+    && ID_NUMBER_PATTERN.test(insured.idNumber.trim())
+    && PHONE_PATTERN.test(insured.phone.trim());
+  const canConfirm = agreedClause && agreedHealth && insuredValid && !paying;
   const stepIndex = paid ? APPLICATION_STEPS.length : currentStep;
 
   return (
@@ -180,11 +241,16 @@ export function ApplicationPage({
       <header className="advisor-header">
         <div className="brand">
           <span className="brand__mark"><SafetyCertificateOutlined /></span>
-          <span><strong>安心保</strong><small>投保流程</small></span>
+          <span><strong>安心保</strong><small>{mode === 'direct' ? '直接投保' : '投保流程'}</small></span>
         </div>
         <div>
           <span>{session.user.displayName || session.user.username}</span>
-          <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回顾问</Button>
+          <Button
+            icon={<ArrowLeftOutlined />}
+            onClick={mode === 'direct' ? onBackHome : onBack}
+          >
+            {mode === 'direct' ? '返回商城' : '返回顾问'}
+          </Button>
         </div>
       </header>
 
@@ -193,7 +259,11 @@ export function ApplicationPage({
           <div>
             <span>当前产品</span>
             <h1>{form?.product_name || (productId ? `产品 ID：${productId}` : '未选择产品')}</h1>
-            <p>{form?.note || '投保以页面流程为主，顾问负责解释条款、填写项和注意事项。'}</p>
+            <p>
+              {form?.note || (mode === 'direct'
+                ? '按产品当前费率试算，确认并支付后保单立即生效。'
+                : '投保以页面流程为主，顾问负责解释条款、填写项和注意事项。')}
+            </p>
           </div>
         </section>
 
@@ -232,7 +302,7 @@ export function ApplicationPage({
                 onCalculate={() => void calculate()}
               />
 
-              {!planId || !itemId ? (
+              {mode === 'invalid' ? (
                 <Alert
                   showIcon
                   type="warning"
@@ -275,7 +345,7 @@ export function ApplicationPage({
                     <dd>{formatCategoryLabel(quote.category)}</dd>
                   </div>
                   <div>
-                    <dt>被保人</dt>
+                    <dt>被保人参数</dt>
                     <dd>
                       {textOf(paramOf(quote, 'age'))} 岁 · {GENDER_LABELS[textOf(paramOf(quote, 'gender'))] ?? '—'}
                     </dd>
@@ -302,6 +372,54 @@ export function ApplicationPage({
                 </ul>
               </div>
 
+              <div className="insured-block">
+                <h3>被保人信息</h3>
+                <div className="quote-form">
+                  <div className="quote-field">
+                    <label htmlFor="insured-name">姓名</label>
+                    <Input
+                      id="insured-name"
+                      value={insured.name}
+                      maxLength={30}
+                      placeholder="与证件一致"
+                      onChange={(event) => setInsured((current) => ({ ...current, name: event.target.value }))}
+                    />
+                  </div>
+                  <div className="quote-field">
+                    <label htmlFor="insured-id">证件号</label>
+                    <Input
+                      id="insured-id"
+                      value={insured.idNumber}
+                      maxLength={18}
+                      placeholder="15 或 18 位身份证号"
+                      onChange={(event) => setInsured((current) => ({ ...current, idNumber: event.target.value }))}
+                    />
+                  </div>
+                  <div className="quote-field">
+                    <label htmlFor="insured-phone">手机号</label>
+                    <Input
+                      id="insured-phone"
+                      value={insured.phone}
+                      maxLength={11}
+                      placeholder="接收承保通知"
+                      onChange={(event) => setInsured((current) => ({ ...current, phone: event.target.value }))}
+                    />
+                  </div>
+                  <div className="quote-field">
+                    <label htmlFor="insured-relationship">与投保人关系</label>
+                    <Select
+                      id="insured-relationship"
+                      value={insured.relationship}
+                      options={RELATIONSHIP_OPTIONS}
+                      onChange={(value) => setInsured((current) => ({ ...current, relationship: value }))}
+                    />
+                  </div>
+                </div>
+                <span className="quote-result__note">
+                  姓名与证件需真实一致；出单后保单会显示被保人，理赔时用于核对。
+                </span>
+              </div>
+
               <div className="quote-declarations">
                 <Checkbox
                   checked={agreedClause}
@@ -323,14 +441,14 @@ export function ApplicationPage({
                   type="primary"
                   icon={<PayCircleOutlined />}
                   loading={paying}
-                  disabled={!canConfirm || !planId || !itemId}
+                  disabled={!canConfirm}
                   onClick={() => void pay()}
                 >
                   确认并支付
                 </Button>
               </div>
 
-              {!planId || !itemId ? (
+              {mode === 'invalid' ? (
                 <Alert
                   showIcon
                   type="warning"

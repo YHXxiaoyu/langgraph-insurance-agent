@@ -17,6 +17,9 @@ public interface IUserService extends IService<User> {
     /** 注册并直接返回 token，省掉一次登录请求 */
     UserLoginVO register(RegisterFormDTO dto);
 
-    /** 登录：校验凭证并签发 token */
+    /** 客户登录：校验凭证并签发 token；运营账号会被拒绝 */
     UserLoginVO login(LoginFormDTO dto);
+
+    /** 运营登录：只有 role=operator 的账号能通过 */
+    UserLoginVO loginAdmin(LoginFormDTO dto);
 }

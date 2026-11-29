@@ -14,6 +14,20 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:3306}/insurance_biz?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
+  servlet:
+    multipart:
+      # 理赔材料单文件上限；Java 侧还有一层 10MB 校验
+      max-file-size: 10MB
+      max-request-size: 12MB
+  # 表结构版本化：脚本在 classpath:db/migration，启动时按版本顺序执行
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # 已有库（没有 flyway_schema_history）标记为 V1 基线，不重复建表；
+    # 空库则从 V1 开始执行
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-on-migrate: true
   jackson:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
@@ -47,6 +61,14 @@ knife4j:
   setting:
     language: zh_cn
 
+storage:
+  # 理赔材料存在阿里云 OSS；bucket 必须是私有的，下载统一走 Java 鉴权接口
+  oss:
+    endpoint: ${OSS_ENDPOINT}
+    bucket: ${OSS_BUCKET}
+    access-key-id: ${OSS_ACCESS_KEY_ID}
+    access-key-secret: ${OSS_ACCESS_KEY_SECRET}
+
 agent:
   # Python 服务地址
   base-url: ${AGENT_BASE_URL:http://127.0.0.1:8001}
@@ -58,3 +80,12 @@ logging:
   pattern:
     # 关键是把 %X{traceId} 加进去，没有 traceId 时显示为空
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-}] %-40.40logger{39} : %msg%n"
+
+payment:
+  # mock 渠道的回调签名密钥。真实渠道要换成平台证书 / 商户私钥，
+  # 生产环境必须用环境变量覆盖，不能依赖这个默认值
+  mock-secret: ${PAYMENT_MOCK_SECRET:dev-only-mock-secret}
+  # 待支付订单超过多少分钟自动关单
+  timeout-minutes: ${PAYMENT_TIMEOUT_MINUTES:30}
+  # 关单任务多久扫一次（毫秒）
+  close-interval-ms: ${PAYMENT_CLOSE_INTERVAL_MS:60000}

@@ -3,10 +3,11 @@ package com.insurance.biz.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.insurance.biz.common.domain.PageVO;
+import com.insurance.biz.common.domain.Paging;
 import com.insurance.biz.common.exception.NotFoundException;
 import com.insurance.biz.domain.dto.ProductCandidateQueryDTO;
 import com.insurance.biz.domain.po.Product;
-import com.insurance.biz.domain.vo.ProductPageVO;
 import com.insurance.biz.domain.vo.ProductVO;
 import com.insurance.biz.mapper.ProductMapper;
 import com.insurance.biz.service.IProductService;
@@ -39,26 +40,17 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper, Product>
     }
 
     @Override
-    public ProductPageVO pageOnSale(String category, long page, long pageSize) {
+    public PageVO<ProductVO> pageOnSale(String category, long page, long pageSize) {
         // 参数兜底：非法值在这里收敛，不依赖调用方
-        long current = Math.max(page, 1);
-        long size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
-
         Page<Product> result = page(
-                new Page<>(current, size),
+                new Page<>(Paging.page(page), Paging.size(pageSize)),
                 Wrappers.<Product>lambdaQuery()
                         .eq(Product::getStatus, STATUS_ON_SALE)
                         // 第一个参数是开关：category 为空时不加这个条件
                         .eq(StringUtils.hasText(category), Product::getCategory, category)
                         .orderByDesc(Product::getId));
 
-        List<ProductVO> items = result.getRecords().stream().map(this::toVO).toList();
-        return new ProductPageVO(
-                items,
-                result.getCurrent(),
-                result.getSize(),
-                result.getTotal(),
-                result.getPages());
+        return PageVO.of(result, result.getRecords().stream().map(this::toVO).toList());
     }
 
     @Override

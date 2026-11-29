@@ -1,11 +1,14 @@
 package com.insurance.biz.domain.po;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * 保单。对应 policies 表。
@@ -14,7 +17,7 @@ import java.time.LocalDateTime;
  * 所以 policies 表里不会有未付款的草稿。
  */
 @Data
-@TableName("policies")
+@TableName(value = "policies", autoResultMap = true)
 public class Policy {
 
     /**
@@ -31,6 +34,13 @@ public class Policy {
 
     /** 保的是哪个产品 */
     private Long productId;
+
+    /**
+     * 被保人信息快照。出单时从订单复制过来，
+     * 之后订单或用户资料再改，也不会影响已经生效的保单。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Map<String, Object> insuredProfile;
 
     /** 保单号，给用户看的那个号；数据库上有唯一索引 */
     private String policyNumber;

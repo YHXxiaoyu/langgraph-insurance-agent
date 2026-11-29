@@ -12,20 +12,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 下单幂等键的单元测试。
  * <p>
- * idempotencyKey 目前是私有方法，这里用反射直接验证算法本身 ——
+ * idempotencyKey / directIdempotencyKey 是私有方法，这里用反射直接验证算法本身 ——
  * 用它而不是走完整的 service，是因为这套规则（排序、试算 id 参与计算）
  * 和数据库无关，不值得为了测它去 mock 一整套 MyBatis-Plus。
- * 如果将来把它抽成独立的工具类，这里改成普通调用即可。
  */
 @DisplayName("下单幂等键")
 class OrderIdempotencyTest {
 
-    /** 只用来调静态方法，两个依赖都没有实际用途 */
-    private static final OrderServiceImpl SERVICE = new OrderServiceImpl(null, null);
+    /** 只用来调私有方法，五个依赖都没有实际用途 */
+    private static final OrderServiceImpl SERVICE =
+            new OrderServiceImpl(null, null, null, null, null);
 
     private static String key(Long userId, String planId, List<String> itemIds, String quoteId) {
         return ReflectionTestUtils.invokeMethod(SERVICE, "idempotencyKey",
                 userId, planId, itemIds, quoteId);
+    }
+
+    private static String directKey(Long userId, Long productId, String quoteId) {
+        return ReflectionTestUtils.invokeMethod(SERVICE, "directIdempotencyKey",
+                userId, productId, quoteId);
     }
 
     @Test
@@ -55,5 +60,27 @@ class OrderIdempotencyTest {
     @DisplayName("键长固定 32 位（MD5），能塞进 idempotency_key VARCHAR(160)")
     void 键长度固定() {
         assertThat(key(2L, "plan-1", List.of("a"), null)).hasSize(32);
+    }
+
+    @Test
+    @DisplayName("直接投保：同一产品同一份试算，键相同")
+    void 直接投保幂等() {
+        assertThat(directKey(2L, 10L, "q1")).isEqualTo(directKey(2L, 10L, "q1"));
+    }
+
+    @Test
+    @DisplayName("直接投保：换试算、换产品、换用户，键都不同")
+    void 直接投保参数变化则键不同() {
+        String base = directKey(2L, 10L, "q1");
+        assertThat(directKey(2L, 10L, "q2")).isNotEqualTo(base);
+        assertThat(directKey(2L, 11L, "q1")).isNotEqualTo(base);
+        assertThat(directKey(3L, 10L, "q1")).isNotEqualTo(base);
+    }
+
+    @Test
+    @DisplayName("方案下单和直接投保的键不会互相干扰")
+    void 两种来源互不干扰() {
+        assertThat(key(2L, "plan-1", List.of("a"), "q1"))
+                .isNotEqualTo(directKey(2L, 10L, "q1"));
     }
 }

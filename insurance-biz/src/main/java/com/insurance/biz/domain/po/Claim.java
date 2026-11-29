@@ -37,17 +37,23 @@ public class Claim {
     /** 理赔类型：medical 医疗 / accident 意外 / critical_illness 重疾 / life 身故 */
     private String claimType;
 
-    /**
-     * 金额。用户报案时填的是<b>申请金额</b>，审核通过后才变成保司核定的赔付金额 ——
-     * 两种情况共用这一列，靠 status 区分当前含义。
-     */
+    /** 用户报案时填的申请金额 */
     private BigDecimal amount;
+
+    /** 审核通过时由运营填写的核定赔付金额 */
+    private BigDecimal settledAmount;
 
     /** 事故经过、就诊医院等描述 */
     private String description;
 
     /** 状态：submitted 已提交 / reviewing 审核中 / approved 已通过 / rejected 已拒赔 / paid 已赔付 */
     private String status;
+
+    /**
+     * 提交幂等键。由"客户端 requestId + 本次提交内容"算出来，
+     * 重复提交（连点、网络重试）时数据库唯一索引会挡住第二条。
+     */
+    private String idempotencyKey;
 
     /** 提交时间，数据库默认值 */
     private LocalDateTime submittedAt;

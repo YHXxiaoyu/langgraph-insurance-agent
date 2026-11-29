@@ -1,10 +1,22 @@
 import { ArrowLeftOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Alert, Button, Empty, Input, InputNumber, Select, Skeleton, Spin } from 'antd';
+import { Alert, Button, Drawer, Empty, Input, InputNumber, Pagination, Select, Skeleton, Spin, message } from 'antd';
 import { useEffect, useState } from 'react';
 
-import { ApiError, createClaim, errorText, getClaimMaterials, listClaims, listPolicies } from './api';
-import { dateText, moneyOf } from './insuranceCards';
-import type { AuthSession, Claim, ClaimMaterials, Policy } from './types';
+import {
+  ApiError,
+  createClaim,
+  deleteClaimMaterial,
+  downloadClaimMaterial,
+  errorText,
+  getClaimMaterials,
+  getPolicy,
+  listClaimMaterials,
+  listClaims,
+  uploadClaimMaterial,
+} from './api';
+import { dateText, fileSize, moneyOf } from './insuranceCards';
+import { NotificationBell } from './NotificationBell';
+import type { AuthSession, Claim, ClaimMaterial, ClaimMaterials, Policy } from './types';
 
 interface ClaimsPageProps {
   session: AuthSession;
@@ -37,6 +49,18 @@ const CLAIM_STATUS_LABELS: Record<string, string> = {
  * 按险种给出的常见材料清单。
  * 这里没有做附件上传，只是把"要准备什么"讲清楚 —— 材料口径以条款和保司要求为准。
  */
+/**
+ * 生成一次提交的幂等键。
+ * crypto.randomUUID 需要安全上下文（localhost / https），
+ * 线上如果走 http 会拿不到，这里留一个退路。
+ */
+function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 const CLAIM_MATERIALS: Record<string, string[]> = {
   medical: ['住院病历、出院小结', '医疗费用发票原件', '费用明细清单', '身份证件、本人银行卡'],
   critical_illness: ['二级以上医院诊断证明', '病理报告或影像检查报告', '住院病历', '身份证件、本人银行卡'],
@@ -63,10 +87,17 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
   const policyId = params.get('policy_id');
 
   const [claims, setClaims] = useState<Claim[]>([]);
-  const [policies, setPolicies] = useState<Policy[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  /** 当前保单：带 policy_id 进来时按 id 查这一张，不拉整个列表 */
+  const [policy, setPolicy] = useState<Policy | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(Boolean(policyId));
+
+  const PAGE_SIZE = 10;
 
   // 报案表单
   const [claimType, setClaimType] = useState('medical');
@@ -75,18 +106,29 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<Claim | null>(null);
+  // 幂等键：同一次提交重试时复用，成功后再换一个新的
+  const [requestId, setRequestId] = useState(() => newRequestId());
 
-  const policy = policyId ? policies.find((item) => item.id === policyId) ?? null : null;
+  // 材料抽屉（和上面 AI 生成的材料清单是两回事）
+  const [materialClaim, setMaterialClaim] = useState<Claim | null>(null);
+  const [materialFiles, setMaterialFiles] = useState<ClaimMaterial[]>([]);
+  const [materialFilesLoading, setMaterialFilesLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [materialError, setMaterialError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError(null);
-    Promise.all([listClaims(), listPolicies()])
-      .then(([claimList, policyList]) => {
+    listClaims(page, PAGE_SIZE)
+      .then((result) => {
         if (!alive) return;
-        setClaims(claimList);
-        setPolicies(policyList);
+        setClaims(result.items);
+        setTotal(result.total);
+        // 数据变少后当前页可能超出范围，退回第 1 页
+        if (result.pages > 0 && page > result.pages) {
+          setPage(1);
+        }
       })
       .catch((reason) => {
         if (!alive) return;
@@ -102,7 +144,33 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, page]);
+
+  // 带 policy_id 进来时单独查这张保单 —— 分页之后不能再从列表里翻
+  useEffect(() => {
+    if (!policyId) return;
+    let alive = true;
+    setPolicyLoading(true);
+    getPolicy(policyId)
+      .then((result) => {
+        if (alive) setPolicy(result);
+      })
+      .catch((reason) => {
+        if (!alive) return;
+        if (reason instanceof ApiError && reason.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        // 404 或其它错误都按"找不到这张保单"处理，报案表单不展示
+        setPolicy(null);
+      })
+      .finally(() => {
+        if (alive) setPolicyLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [policyId]);
 
   // 保单险种能对上理赔类型时，默认选中它（医疗险默认"医疗"）
   useEffect(() => {
@@ -140,12 +208,17 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
     try {
       const created = await createClaim({
         policyId: policy.id,
+        requestId,
         claimType,
         amount: amount === null ? undefined : amount,
         description: description.trim() || undefined,
       });
       setSubmitted(created);
-      setClaims((current) => [created, ...current]);
+      // 这一笔已经落库，下一次报案要用新的 requestId，否则会被判成重复提交
+      setRequestId(newRequestId());
+      // 报案成功后回到第 1 页并重新拉列表，保证总数和分页都准确
+      setPage(1);
+      setReloadKey((value) => value + 1);
       setAmount(null);
       setDescription('');
     } catch (reason) {
@@ -159,6 +232,81 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
     }
   }
 
+  // ==================== 材料 ====================
+
+  async function openMaterials(claim: Claim) {
+    setMaterialClaim(claim);
+    setMaterialFiles([]);
+    setMaterialError(null);
+    setMaterialFilesLoading(true);
+    try {
+      setMaterialFiles(await listClaimMaterials(claim.id));
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMaterialError(errorText(reason, '材料加载失败'));
+    } finally {
+      setMaterialFilesLoading(false);
+    }
+  }
+
+  async function refreshMaterials(claimId: string) {
+    setMaterialFiles(await listClaimMaterials(claimId));
+  }
+
+  async function handleUpload(file: File) {
+    if (!materialClaim) return;
+    setUploading(true);
+    setMaterialError(null);
+    try {
+      await uploadClaimMaterial(materialClaim.id, file);
+      await refreshMaterials(materialClaim.id);
+      message.success('材料已上传');
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMaterialError(errorText(reason, '上传失败'));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleDeleteMaterial(material: ClaimMaterial) {
+    if (!materialClaim) return;
+    setMaterialError(null);
+    try {
+      await deleteClaimMaterial(materialClaim.id, material.id);
+      await refreshMaterials(materialClaim.id);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMaterialError(errorText(reason, '删除失败'));
+    }
+  }
+
+  async function handleDownloadMaterial(material: ClaimMaterial) {
+    if (!materialClaim) return;
+    try {
+      await downloadClaimMaterial(materialClaim.id, material.id);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMaterialError(errorText(reason, '下载失败'));
+    }
+  }
+
+  const materialWritable = materialClaim
+    ? ['submitted', 'reviewing'].includes(String(materialClaim.status ?? 'submitted'))
+    : false;
+
   return (
     <div className="application-page">
       <header className="advisor-header">
@@ -167,6 +315,7 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
           <span><strong>安心保</strong><small>我的理赔</small></span>
         </div>
         <div>
+          <NotificationBell />
           <span>{session.user.displayName || session.user.username}</span>
           <Button onClick={onOpenPolicies}>我的保单</Button>
           <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回商城</Button>
@@ -176,7 +325,7 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
       <main className="application-shell">
         <section className="application-header">
           <span>理赔服务</span>
-          <h1>{loading ? '正在加载你的理赔记录' : `共 ${claims.length} 条理赔记录`}</h1>
+          <h1>{loading ? '正在加载你的理赔记录' : `共 ${total} 条理赔记录`}</h1>
           <p>受理后由保险公司审核赔付，进度以理赔单号为准；有疑问可以在智能顾问里问理赔流程和材料。</p>
         </section>
 
@@ -193,7 +342,7 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
         {loading ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
 
         {/* 报案表单：只有从保单卡片点「申请理赔」带 policy_id 进来才显示 */}
-        {!loading && policyId ? (
+        {!loading && policyId && !policyLoading ? (
           policy ? (
             <section className="application-flow" style={{ marginBottom: 16 }}>
               <h2 style={{ margin: 0 }}>申请理赔</h2>
@@ -279,16 +428,90 @@ export function ClaimsPage({ session, onBack, onSessionExpired, onOpenPolicies }
           )
         ) : null}
 
-        {!loading && !error && claims.length === 0 ? (
+        {!loading && !error && total === 0 ? (
           <Empty description="还没有理赔记录。在「我的保单」里选一张保障中的保单，点「申请理赔」。" />
         ) : null}
 
         <div className="policy-card-grid">
           {claims.map((claim) => (
-            <ClaimCard claim={claim} key={claim.id} />
+            <ClaimCard claim={claim} key={claim.id} onMaterials={(target) => void openMaterials(target)} />
           ))}
         </div>
+
+        {total > PAGE_SIZE ? (
+          <Pagination
+            className="products-pagination"
+            current={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        ) : null}
       </main>
+
+      <Drawer
+        title={materialClaim ? `理赔材料 · ${materialClaim.claim_number || ''}` : '理赔材料'}
+        open={materialClaim !== null}
+        onClose={() => setMaterialClaim(null)}
+        width={460}
+      >
+        <p className="material-hint">
+          支持 PDF、JPG、PNG，单个不超过 10MB，一次理赔最多 10 个。
+          {materialWritable ? null : ' 理赔已结案，材料不能再修改。'}
+        </p>
+
+        <input
+          id="claim-material-file"
+          type="file"
+          accept=".pdf,.jpg,.jpeg,.png"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void handleUpload(file);
+          }}
+        />
+        <Button
+          type="primary"
+          loading={uploading}
+          disabled={!materialWritable}
+          onClick={() => document.getElementById('claim-material-file')?.click()}
+        >
+          上传材料
+        </Button>
+
+        {materialError ? (
+          <Alert showIcon type="error" message={materialError} style={{ marginTop: 12 }} />
+        ) : null}
+
+        {materialFilesLoading ? <Skeleton active paragraph={{ rows: 2 }} /> : null}
+
+        {!materialFilesLoading && materialFiles.length === 0 ? (
+          <Empty description="还没有上传材料" style={{ marginTop: 20 }} />
+        ) : null}
+
+        <div className="material-list">
+          {materialFiles.map((material) => (
+            <div className="material-item" key={material.id}>
+              <div>
+                <div className="material-item__name">{material.original_name || '材料'}</div>
+                <div className="material-item__meta">
+                  {fileSize(material.size_bytes)} · {dateText(material.created_at)}
+                </div>
+              </div>
+              <div className="material-actions">
+                <Button size="small" onClick={() => void handleDownloadMaterial(material)}>下载</Button>
+                {materialWritable ? (
+                  <Button size="small" danger onClick={() => void handleDeleteMaterial(material)}>
+                    删除
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Drawer>
     </div>
   );
 }
@@ -327,7 +550,10 @@ function ClaimMaterialsBlock({
   );
 }
 
-function ClaimCard({ claim }: { claim: Claim }) {
+function ClaimCard({ claim, onMaterials }: {
+  claim: Claim;
+  onMaterials?: (claim: Claim) => void;
+}) {
   const status = String(claim.status ?? 'submitted');
   return (
     <article className="policy-card">
@@ -353,6 +579,12 @@ function ClaimCard({ claim }: { claim: Claim }) {
           <dt>申请金额</dt>
           <dd>{claim.amount === null || claim.amount === undefined ? '未填写' : `¥${moneyOf(claim.amount)}`}</dd>
         </div>
+        {claim.settled_amount !== null && claim.settled_amount !== undefined ? (
+          <div>
+            <dt>核定金额</dt>
+            <dd>¥{moneyOf(claim.settled_amount)}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>提交时间</dt>
           <dd>{dateText(claim.submitted_at)}</dd>
@@ -364,6 +596,11 @@ function ClaimCard({ claim }: { claim: Claim }) {
           </div>
         ) : null}
       </dl>
+      {onMaterials ? (
+        <div className="application-actions">
+          <Button size="small" onClick={() => onMaterials(claim)}>材料</Button>
+        </div>
+      ) : null}
     </article>
   );
 }
