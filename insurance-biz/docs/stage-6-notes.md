@@ -162,8 +162,8 @@ public record ChatMessageVO(String role, String content) {
 
 ### 为什么以前没见过
 
-record 要 Java 16+。系统 `JAVA_HOME` 是 JDK 8，hmall 是 JDK 11，都没有；
-`insurance-biz` 用 JDK 21 编译，所以能用。老教程基本都用 Lombok `@Data`。
+record 要 Java 16+。系统 `JAVA_HOME` 是 JDK 8，早期项目多用 JDK 11，都没有；
+`insurance-biz` 用 JDK 21 编译，所以能用。早期项目普遍用 Lombok `@Data`。
 
 ### 什么时候用
 

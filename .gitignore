@@ -14,7 +14,7 @@ __pycache__/
 # 保险条款 PDF（约 15MB，请自行准备）
 agent-service/data/raw/
 # notebook 的解析资源
-agent-service/notebooks/day07/resources/
+agent-service/notebooks/
 # 前端依赖与打包产物
 frontend/node_modules/
 frontend/dist/

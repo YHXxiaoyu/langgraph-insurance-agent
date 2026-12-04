@@ -47,9 +47,9 @@
 |---|---|---|
 | JDK | 21 LTS | Spring Boot 3.x 最低要求 17，选 21 |
 | Spring Boot | **3.5.16** | 不追 4.x：4.0 起带 Spring Framework 7，MyBatis-Plus 3.5.9 不兼容，启动会报 `Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required` |
-| ORM | MyBatis-Plus | 国内 Java 岗事实标准 |
-| 鉴权 | Spring Security 6 + JWT | 面试高频，值得深挖 |
-| 业务库 | **MySQL 8**（新建容器） | 国内 Java 岗事实标准，服务边界物理隔离 |
+| ORM | MyBatis-Plus | 国内 Java 后端的主流选择 |
+| 鉴权 | Spring Security 6 + JWT | 工程重点，值得深挖 |
+| 业务库 | **MySQL 8**（新建容器） | 国内 Java 后端的主流选择，服务边界物理隔离 |
 | Agent 库 | PostgreSQL 16（复用现有） | LangGraph checkpointer 官方只支持 PG / SQLite |
 | 内部通信 | HTTP + `X-Internal-Token` | 起步够用，不引入 MQ |
 
@@ -59,8 +59,8 @@
 
 - **Agent 侧必须 PostgreSQL**：LangGraph 的持久化只有 `langgraph-checkpoint-postgres`
   和 SQLite 两种官方实现，**没有 MySQL 版**。这是硬约束。
-- **业务侧用 MySQL**：国内 Java 招聘的事实标准，索引 / 事务 / MVCC 这些面试点
-  都在 MySQL 语境下问；且已有 hmall 项目的 MySQL 经验可以复用。
+- **业务侧用 MySQL**：国内 Java 后端的主流选择，索引 / 事务 / MVCC
+  这些能力在业务系统里很常用。
 - **物理隔离**：Python 的数据库账号对业务库没有任何权限，
   比靠 schema 约定可靠得多。
 
@@ -146,9 +146,9 @@
 
 ---
 
-## 阶段 2.5｜工程结构对齐 hm-service（已完成）
+## 阶段 2.5｜工程结构分层（已完成）
 
-参照 `D:\IDEA2026_code\hmall\hm-service` 的分层，重构 Java 侧的包结构。
+参照常见的 `domain/{dto,po,vo}` 分层，重构 Java 侧的包结构。
 原本 `entity/ dto/ mapper/ controller/ service/` 平铺，类一多就分不清哪个能对外返回。
 
 ### 最终包结构
@@ -156,7 +156,7 @@
 ```
 com.insurance.biz
 ├── InsuranceBizApplication.java
-├── common/                     ← 跨业务复用的东西（对应 hmall 的 hm-common 模块，这里是包）
+├── common/                     ← 跨业务复用的东西（对应多模块项目的 hm-common 模块，这里是包）
 │   ├── advice/CommonExceptionAdvice.java
 │   ├── domain/R.java           ← 统一返回体 {code, msg, data}
 │   └── exception/              ← CommonException 及 5 个子类
@@ -173,10 +173,10 @@ com.insurance.biz
 ├── security/                   ← JwtTool / JwtAuthenticationFilter / LoginUser
 ├── service/                    ← I*Service 接口
 │   └── impl/                   ← *ServiceImpl extends ServiceImpl<Mapper, PO>
-└── utils/UserContext.java      ← 读 SecurityContextHolder，用法同 hmall
+└── utils/UserContext.java      ← 读 SecurityContextHolder，常用写法
 ```
 
-### 照搬的部分
+### 采用的部分
 
 | 做法 | 收益 |
 |---|---|
@@ -187,13 +187,13 @@ com.insurance.biz
 | `JwtProperties` 配置绑定 | 替代散落的 `@Value` |
 | `UserContext` | service 层取当前用户不用到处写 SecurityContext |
 
-### 有意没照搬的部分
+### 没有采用的部分
 
-| hm-service 的做法 | 我们的做法 | 原因 |
+| 参考项目的做法 | 我们的做法 | 原因 |
 |---|---|---|
 | `LoginInterceptor` + 自建 ThreadLocal | `JwtAuthenticationFilter` + `SecurityContextHolder` | 它没启用 Security 的认证链（SecurityConfig 只有 17 行，只声明 PasswordEncoder 和 RSA KeyPair）；我们用了完整的 `SecurityFilterChain`，`SecurityContextHolder` 本身就是官方 ThreadLocal，再套一层是重复造轮子。`UserContext` 保留，但内部读的是 `SecurityContextHolder` |
-| RSA + `hmall.jks` | HS256 对称密钥 | 只有单个服务既签发又校验，RSA 的价值在于网关用公钥验签；且 jks 文件本身也是密钥，等于多一个要防泄露的东西 |
-| Maven 多模块 `hm-common` | 单模块里的 `common/` 包 | 现在只有一个服务；真出现第二个模块再抽，成本很低 |
+| RSA + `jks` 证书 | HS256 对称密钥 | 只有单个服务既签发又校验，RSA 的价值在于网关用公钥验签；且 jks 文件本身也是密钥，等于多一个要防泄露的东西 |
+| Maven 多模块 | 单模块里的 `common/` 包 | 现在只有一个服务；真出现第二个模块再抽，成本很低 |
 | Feign / Nacos / Redis / MQ | 不引入 | 与「Java 业务 + Python Agent」的双栈目标无关 |
 
 ### 验收（2026-11-20 实测）
@@ -346,8 +346,6 @@ com.insurance.biz
 - `app/agents/` —— 编排图、意图路由、工具定义
 - `app/rag/` —— 父子块切分、检索、重排
 - `app/infra/checkpointer.py` —— 只改连接串，仍是 PostgreSQL
-- `notebooks/` —— 课程笔记
-
 > **注意**：Python 侧**不连接 MySQL**。所有业务数据一律通过 Java 的内部接口获取。
 > 数据库配置里不该出现 MySQL 的连接信息。
 
@@ -382,7 +380,7 @@ com.insurance.biz
   - `application-local.yml`：本地，连 `192.168.100.128`，开 SQL 日志
   - `application-prod.yml`：容器内，host 走环境变量，**关掉 `log-impl`**
   - 原则：profile 文件只放非敏感差异；密码、密钥始终留在 `.env` / 环境变量里
-  - 反面教材：hm-service 把 `pw: 123` 明文写进 `application-local.yaml`，且
+  - 反面教材：有项目把 `pw: 123` 明文写进 `application-local.yaml`，且
     `profiles.active` 写死默认值 —— 换环境忘覆盖时会静默连错库
 
 ### 实际改动（2026-11-22）
@@ -458,7 +456,7 @@ Java 删 `chat_threads` 记录后，Python 侧要清掉对应 thread 的 checkpo
 
 - 做法：Java 删完异步调 `DELETE /internal/v1/agent/threads/{id}`
 - 失败处理：记日志 + 定时任务补偿
-- **面试高频考点**：跨服务删除的最终一致性
+- **工程重点**：跨服务删除的最终一致性
 
 ---
 
@@ -784,24 +782,8 @@ Java 删 `chat_threads` 记录后，Python 侧要清掉对应 thread 的 checkpo
 
 ---
 
-## 执行节奏
+## 阶段记录
 
-```
-第 1 周：阶段 1 + 2   → 有鉴权、能查数据
-第 2 周：阶段 3 + 4   → Java 侧独立可用
-第 3 周：阶段 5 + 6   → 端到端跑通
-第 4 周起：第一梯队优化
-2026-11-24 起：按「核心 5 项（约 4 人天）」收尾，其余项见「暂不做」
-```
-
-**纪律：每个阶段结束必须有可演示的成果。**
-
-若第 2 周末 Java 侧还不能独立跑，说明范围划大了 —— 砍掉产品 CRUD，先保会话管理。
-
----
-
-## 协作方式
-
-- 代码自己写，写完贴关键片段 review
-- 卡住时报错栈 + 想实现的效果 + 已试过的方案
-- 架构决策先讨论，定错了返工代价大
+2026-11-18 起按阶段推进，阶段 1–21 已全部完成并部署验证。
+每个阶段的设计取舍、踩坑和验收记录在 `insurance-biz/docs/stage-*.md`，
+高频工程问题整理在 `insurance-biz/docs/engineering-qa.md`。

@@ -257,7 +257,7 @@ Java   ⇄ Python      第二段 HTTP（服务带 X-Internal-Token）
 
 ### 写代码的样子
 
-**Feign（hmall 那种）：声明式。**
+**Feign（声明式服务调用）：声明式。**
 
 ```java
 @FeignClient("item-service")
@@ -276,7 +276,7 @@ ItemDTO item = itemClient.getItem(1L);
 
 ### 底层对比
 
-| | Feign（hmall） | WebClient（这里） |
+| | Feign | WebClient（这里） |
 |---|---|---|
 | **怎么找到对方** | 只写服务名 `item-service`，Nacos 查实例列表 | 直接写地址 `http://127.0.0.1:8001`，没有注册中心 |
 | **哪个实例** | LoadBalancer 自动轮询 | 就一个，不用选 |

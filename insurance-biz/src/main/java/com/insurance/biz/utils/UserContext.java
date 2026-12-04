@@ -7,7 +7,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 /**
  * 当前登录用户的快捷入口。
  * <p>
- * 写法和 hmall 的 UserContext 一样，但底层读的是 Spring Security 的
+ * 写法沿用常见的 UserContext 模式，但底层读的是 Spring Security 的
  * SecurityContextHolder —— 它本身就是官方维护的 ThreadLocal，
  * 不需要再自己造一个。
  * <p>

@@ -13,7 +13,7 @@
 | 理由 | 说明 |
 |---|---|
 | **Agent 侧必须 PostgreSQL** | LangGraph 的持久化只有 `langgraph-checkpoint-postgres` 和 SQLite 两种官方实现，**没有 MySQL 版**。这是硬约束 |
-| **业务侧用 MySQL** | 国内 Java 招聘的事标准，索引 / 事务 / MVCC 这些面试点都在 MySQL 语境下问；且已有 hmall 的 MySQL 经验可复用 |
+| **业务侧用 MySQL** | 国内 Java 后端的主流选择，索引 / 事务 / MVCC 这些能力在业务系统里很常用 |
 | **物理隔离** | Python 的数据库账号对业务库没有任何权限，比靠 schema 约定可靠得多 |
 
 **代价**：多维护一套数据库；`parent_chunks.product_id` 与 `products.id`
@@ -161,9 +161,9 @@ Python 的请求 401 掉。放行之后由 `InternalTokenFilter` 单独把关 �
 
 ---
 
-## 阶段 2.5｜工程结构对齐 hm-service
+## 阶段 2.5｜工程结构分层
 
-参照 `D:\IDEA2026_code\hmall\hm-service` 的分层，重构包结构。
+参照常见的 `domain/{dto,po,vo}` 分层，重构包结构。
 原本 `entity/ dto/ mapper/ controller/ service/` 平铺，类一多就分不清哪个能对外返回。
 
 ### 最终包结构
@@ -171,7 +171,7 @@ Python 的请求 401 掉。放行之后由 `InternalTokenFilter` 单独把关 �
 ```
 com.insurance.biz
 ├── InsuranceBizApplication.java
-├── common/                     ← 跨业务复用（对应 hmall 的 hm-common 模块）
+├── common/                     ← 跨业务复用（对应多模块项目的 hm-common 模块）
 │   ├── advice/CommonExceptionAdvice.java
 │   ├── domain/R.java           ← 统一返回体 {code, msg, data}
 │   └── exception/              ← CommonException 及 5 个子类
@@ -199,13 +199,13 @@ com.insurance.biz
 | `JwtProperties` 配置绑定 | 替代散落的 `@Value` |
 | `UserContext` | service 层取当前用户不用到处写 SecurityContext |
 
-### 有意没照搬什么
+### 没有采用什么
 
-| hm-service | 我们的做法 | 原因 |
+| 参考项目的做法 | 我们的做法 | 原因 |
 |---|---|---|
-| `LoginInterceptor` + 自建 ThreadLocal | `JwtAuthenticationFilter` + `SecurityContextHolder` | hmall 没启用 Security 的认证链；我们用了完整的 `SecurityFilterChain`，`SecurityContextHolder` 本身就是官方 ThreadLocal，再套一层是重复造轮子 |
-| RSA + `hmall.jks` | HS256 对称密钥 | 只有单个服务既签发又校验；RSA 的价值在网关用公钥验签，否则 jks 文件本身也是要防泄露的东西 |
-| Maven 多模块 `hm-common` | 单模块里的 `common/` 包 | 现在只有一个服务，真出现第二个模块再抽 |
+| `LoginInterceptor` + 自建 ThreadLocal | `JwtAuthenticationFilter` + `SecurityContextHolder` | 参考项目没有启用 Security 的认证链；我们用了完整的 `SecurityFilterChain`，`SecurityContextHolder` 本身就是官方 ThreadLocal，再套一层是重复造轮子 |
+| RSA + `jks` 证书 | HS256 对称密钥 | 只有单个服务既签发又校验；RSA 的价值在网关用公钥验签，否则 jks 文件本身也是要防泄露的东西 |
+| Maven 多模块 | 单模块里的 `common/` 包 | 现在只有一个服务，真出现第二个模块再抽 |
 | Feign / Nacos / Redis / MQ | 不引入 | 与「Java 业务 + Python Agent」的双栈目标无关 |
 
 ### 重构时发现的真 bug

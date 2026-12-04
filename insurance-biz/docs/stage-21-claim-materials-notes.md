@@ -143,7 +143,7 @@ The bucket you are attempting to access must be addressed using the specified en
 
 ---
 
-## 十、面试讲法
+## 十、设计小结
 
 > "理赔材料我放在阿里云 OSS，bucket 私有，对象 key 用 UUID 而不是原文件名；
 > 上传走 Java 中转，下载也必须经过鉴权接口，浏览器拿不到长期可用的 OSS 地址。
