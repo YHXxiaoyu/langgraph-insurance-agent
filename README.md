@@ -93,7 +93,7 @@
 └──────────────┘            └──────────────┘  └──────────────┘
 ```
 
-> 当前阶段：交易与售后闭环完成（阶段 21）。前端只认 Java 的 8080，登录拿 JWT，
+> 当前状态：交易与售后闭环已完成。前端只认 Java 的 8080，登录拿 JWT，
 > 会话、历史、SSE 对话全部经 Java 中转；Java 通过 `X-Internal-Token` 调用 Python 的
 > 内部接口。全链路带 `X-Trace-Id`，错误编号可直接在服务端日志里 grep 到。
 > 详见 MIGRATION.md 与 `insurance-biz/docs/` 下的阶段笔记、[工程问答](insurance-biz/docs/engineering-qa.md)。
