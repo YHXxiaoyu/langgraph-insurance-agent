@@ -1,15 +1,15 @@
 # 安心保 · 智能保险顾问
 
-面向保险业务的智能问答与产品推荐系统。项目已从单体 FastAPI 服务**改造为双栈架构**：
+面向保险业务的智能问答与产品推荐系统，采用**双栈架构**：
 
 - **Java（Spring Boot）** 负责业务：认证鉴权、产品、会话、订单、支付、保单、理赔与运营审核
 - **Python（FastAPI + LangGraph）** 只负责 Agent：意图路由、RAG 检索、大模型调用
 
-> 改造计划与逐日进度见 [MIGRATION.md](MIGRATION.md)。双栈改造已完成，业务闭环已经打通：
+> 架构设计与阶段记录见 [MIGRATION.md](MIGRATION.md)。业务闭环已经打通：
 > 浏览产品 → 试算 → 下单 → 支付回调 → 出保单 → 报案 → 运营审核 → 站内信通知。
 > 工程侧已接入 Flyway 表结构版本化和阿里云 OSS 材料存储。
 
-## 为什么拆成两个服务
+## 为什么分成两个服务
 
 - **Agent 侧需要 LangGraph 的持久化能力**：官方 checkpointer 只提供 PostgreSQL 和 SQLite 实现，没有 MySQL 版，这是硬约束
 - **业务侧用 MySQL**：国内 Java 后端的主流选择，事务、索引、MVCC 这些能力在业务系统里更常用
@@ -66,7 +66,7 @@
 
 ## 系统架构
 
-目标形态（改造完成后的调用方向）：
+调用方向：
 
 ```
                     浏览器（React + Ant Design）
@@ -131,7 +131,7 @@
 │   ├── postgres/init/              # Agent 侧 schema 与 Checkpointer
 │   └── milvus/user.yaml            # Milvus 重排模型配置（需填自己的 Key）
 ├── frontend/                       # React + Ant Design 前端
-└── MIGRATION.md                    # 双栈改造计划与进度
+└── MIGRATION.md                    # 双栈架构设计与阶段记录
 ```
 
 ## 快速开始
@@ -251,7 +251,7 @@ uv run python scripts/ingest_rag.py
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 1–6 | 双栈改造：骨架、鉴权、业务接口、SSE 透传、Python 瘦身、联调 | ✅ |
+| 1–6 | 双栈架构：骨架、鉴权、业务接口、SSE 透传、Python 瘦身、联调 | ✅ |
 | 7–12 | 业务域：方案、订单、保单、试算、理赔、体验修复 | ✅ |
 | 13–21 | 交易与售后：直投、分页、运营审核、支付网关、站内信、Flyway、材料上传 | ✅ |
 
