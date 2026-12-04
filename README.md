@@ -244,16 +244,8 @@ uv run python scripts/ingest_rag.py
 | GET | `/internal/v1/agent/threads/{id}/messages` | 查询历史消息（从 checkpoint 读，供 Java 转发） |
 | DELETE | `/internal/v1/agent/threads/{id}` | 会话删除后清理 checkpoint（供 Java 异步调用） |
 
-> 阶段 5 之后 Python 不再提供任何公开接口，业务数据一律由 Java 提供；
+> Python 不对外提供任何公开接口，业务数据一律由 Java 提供；
 > Python 需要产品数据时，通过 `app/infra/java_client.py` 回调 Java 的 `/internal/v1/**`。
-
-## 开发进度
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| 1–6 | 双栈架构：骨架、鉴权、业务接口、SSE 透传、Python 瘦身、联调 | ✅ |
-| 7–12 | 业务域：方案、订单、保单、试算、理赔、体验修复 | ✅ |
-| 13–21 | 交易与售后：直投、分页、运营审核、支付网关、站内信、Flyway、材料上传 | ✅ |
 
 ## 说明
 
